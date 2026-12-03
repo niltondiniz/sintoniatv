@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#f4f5f8">
+  <title>Sintonia — sua grade, sua TV</title>
+  <script src="appearance.js"></script><link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="app" class="app">
+    <header class="topbar guide-only">
+      <div class="brand"><span class="brand-icon" data-icon="tv"></span><strong>sintonia<span class="brand-dot">.</span></strong><span class="tv-tag">TV</span><span class="brand-caption">Escolha um canal. Fique à vontade.</span></div>
+      <div class="top-right"><span class="connection-dot"></span><span id="clock"></span><button id="theme-button" class="icon-button" aria-label="Ativar modo escuro" aria-pressed="false" data-icon="dark"></button><button id="settings-button" class="icon-button" aria-label="Abrir configurações" title="Configurações" data-icon="settings"></button></div>
+    </header>
+
+    <section class="watch-area" aria-label="Canal sintonizado">
+      <div id="video-stage" class="video-stage">
+        <div id="media-host" class="media-host"></div>
+        <div id="player-message" class="player-message" role="status"><span class="signal-icon" data-icon="tv"></span><strong id="player-message-title">Preparando seu canal</strong><span id="player-message-detail">A programação já vai começar.</span><button id="retry-button" hidden>Tentar novamente</button></div>
+      </div>
+      <aside class="now-panel guide-only">
+        <div class="panel-top"><span id="playback-status" class="live-pill" role="status"><i></i><span id="playback-status-label">AO VIVO</span></span><div class="panel-channel"><span id="channel-number" class="channel-number">CH 101</span><button id="favorite-button" class="icon-button favorite-button" aria-label="Favoritar canal" aria-pressed="false"></button></div></div>
+        <div class="now-content"><div id="channel-name" class="eyebrow"></div><h1 id="episode-title"></h1><p id="episode-author" class="author"></p><p id="channel-description" class="description"></p></div>
+        <div class="progress-section"><div class="progress-track"><span id="progress-fill"></span></div><div class="progress-caption"><span id="episode-time"></span><span id="remaining"></span></div></div>
+        <div class="next-card"><span class="eyebrow muted">A SEGUIR</span><strong id="next-title"></strong><span id="next-time"></span></div>
+        <div class="player-actions"><button id="play-button" aria-label="Pausar reprodução"><span data-icon="pause"></span><span>Pausar</span></button><button id="sync-button" aria-label="Voltar ao ponto ao vivo"><span class="live-dot" aria-hidden="true"></span><span>Ao vivo</span></button><button id="details-button" class="icon-button details-button" aria-label="Sobre este vídeo" title="Sobre este vídeo · Info / I" aria-haspopup="dialog" data-icon="info"></button><button id="fullscreen-button" class="primary"><span data-icon="fullscreen"></span><span>Tela cheia</span></button></div>
+        <div class="volume-controls"><button id="mute-button" class="icon-button" aria-label="Silenciar vídeo" aria-pressed="false" title="Silenciar · M" data-icon="volume"></button><input id="volume-slider" type="range" min="0" max="100" step="5" value="100" aria-label="Volume do vídeo"><output id="volume-value" for="volume-slider">100%</output></div>
+        <div class="zap-actions"><button id="previous-channel" aria-label="Canal anterior" title="Canal anterior"><span data-icon="previous"></span><span class="sr-only">Canal anterior</span></button><button id="next-channel" aria-label="Próximo canal" title="Próximo canal"><span class="sr-only">Próximo canal</span><span data-icon="next"></span></button></div>
+      </aside>
+    </section>
+
+    <section class="guide guide-only" aria-label="Guia de programação">
+      <div class="guide-toolbar"><div class="guide-title">Guia de canais <span id="channel-count"></span></div><div id="categories" class="categories" aria-label="Categorias"></div><button id="favorites-filter" aria-pressed="false" class="favorites-filter"><span id="favorites-filter-icon"></span><span>Favoritos</span></button><div class="guide-nav"><button id="guide-back" aria-label="Ver programação anterior" data-icon="previous"></button><button id="guide-now">Agora</button><button id="guide-forward" aria-label="Ver próxima programação" data-icon="next"></button></div></div>
+      <div class="epg-head"><span>CANAIS</span><div id="time-ruler" class="time-ruler"></div></div>
+      <div id="channel-rows" class="channel-rows"></div>
+      <div id="empty-channels" class="empty-channels" hidden>Nenhum canal nesta categoria.</div>
+    </section>
+    <footer class="footer guide-only"><span><kbd>↑ ↓ ← →</kbd> Navegar <kbd>OK</kbd> Selecionar <kbd>Info / I</kbd> Detalhes <kbd>Voltar</kbd> Retornar</span><span id="idle-hint">Só vídeo após 20 s sem interação</span><span class="footer-brand">FEITO PARA ASSISTIR.</span></footer>
+  </main>
+
+  <section id="settings" class="dialog-backdrop" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title"><span class="eyebrow">DO SEU JEITO</span><h2 id="settings-title">Sua experiência na TV</h2><label for="theme-select">Aparência</label><select id="theme-select"><option value="light">Modo claro</option><option value="dark">Modo escuro</option></select><label for="font-select">Tamanho da fonte</label><select id="font-select"><option value="small">Pequena</option><option value="normal">Padrão</option><option value="large">Grande</option><option value="extra-large">Extra grande</option></select><label for="idle-select">Entrar em só vídeo após</label><select id="idle-select"><option value="0">Somente pelo botão Tela cheia</option><option value="10000">10 segundos</option><option value="20000">20 segundos</option><option value="30000">30 segundos</option><option value="60000">1 minuto</option></select><p class="setting-note">Voltar ou OK retorna à grade. A tecla dedicada do controle ainda está em aberto.</p><button id="close-settings" class="primary">Concluir</button></div>
+  </section>
+  <section id="video-details" class="dialog-backdrop" hidden>
+    <div class="dialog details-dialog" role="dialog" aria-modal="true" aria-labelledby="details-title">
+      <div class="details-header"><span class="eyebrow">SOBRE ESTE VÍDEO</span><button id="close-details" class="icon-button" aria-label="Fechar detalhes do vídeo" data-icon="close"></button></div>
+      <h2 id="details-title"></h2><p id="details-channel" class="details-channel"></p>
+      <dl class="details-facts"><div><dt>Publicado em</dt><dd id="details-date">Não disponível</dd></div><div><dt>Visualizações</dt><dd id="details-views">Não disponíveis</dd></div><div><dt>Duração</dt><dd id="details-duration"></dd></div></dl>
+      <p id="details-status" class="metadata-status" role="status" aria-live="polite"></p>
+      <h3>Descrição</h3><div id="details-description" class="details-description" tabindex="0" role="region" aria-label="Descrição completa do vídeo"></div>
+      <p class="details-source">Fonte: YouTube · <span id="details-video-id"></span></p>
+    </div>
+  </section>
+  <section id="exit-dialog" class="dialog-backdrop" hidden><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="exit-title"><h2 id="exit-title">Sair da Sintonia?</h2><p>Você pode voltar à sua programação quando quiser.</p><div class="exit-actions"><button id="cancel-exit" class="primary">Continuar assistindo</button><button id="confirm-exit">Sair do app</button></div></div></section>
+  <script src="icons.js"></script><script src="config.js"></script><script src="core.js"></script><script src="program-guide.js"></script><script src="favorites.js"></script><script src="player.js"></script><script src="app.js"></script>
+</body>
+</html>

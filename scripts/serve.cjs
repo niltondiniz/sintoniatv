@@ -1,0 +1,367 @@
+'use strict';
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const { createMetadataService } = require('./video-metadata.cjs');
+const { createDatabase, DEFAULT_DATABASE_PATH } = require('../server/database.cjs');
+const { saveSchedule, getEffectiveSchedule, ScheduleError } = require('../server/schedules.cjs');
+
+const root = path.resolve(__dirname, '../app');
+const adminRoot = path.resolve(__dirname, '../dist/admin');
+const types = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'application/javascript; charset=utf-8', '.mjs':'application/javascript; charset=utf-8', '.json':'application/json; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.woff2':'font/woff2' };
+const SESSION_COOKIE = 'sintonia_session';
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+const DEFAULT_CHANNEL_COLOR = '#3464f4';
+
+function createServer(options = {}) {
+  const metadata = createMetadataService({
+    key: options.key ?? process.env.YOUTUBE_API_KEY,
+    fetcher: options.fetcher,
+    now: options.now
+  });
+  const ownsDatabase = !options.db;
+  const db = options.db || createDatabase({ filename: options.databasePath || ':memory:' });
+  const now = options.now || Date.now;
+  const sessionTtlMs = options.sessionTtlMs ?? SESSION_TTL_MS;
+  const sessions = new Map();
+
+  const server = http.createServer(async (request, response) => {
+    try {
+    let pathname;
+    let searchParams;
+    try {
+      const requestUrl = new URL(request.url, 'http://localhost');
+      pathname = decodeURIComponent(requestUrl.pathname);
+      searchParams = requestUrl.searchParams;
+    } catch {
+      sendJson(response, 400, apiError('INVALID_REQUEST', 'A requisição não é válida.'));
+      return;
+    }
+
+    if (pathname.startsWith('/api/')) {
+      if (pathname.startsWith('/api/videos/') && ['GET', 'HEAD'].includes(request.method)) {
+        let status = 200, body;
+        try { body = await metadata(pathname.slice('/api/videos/'.length)); }
+        catch (error) { status = error.status || 502; body = { error: error.code || 'YOUTUBE_UNAVAILABLE' }; }
+        const json = JSON.stringify(body);
+        response.writeHead(status, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store', 'Content-Length':Buffer.byteLength(json) });
+        response.end(request.method === 'HEAD' ? undefined : json);
+        return;
+      }
+
+      if (pathname === '/api/admin/login' && request.method === 'POST') {
+        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+          sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
+          return;
+        }
+        const body = await readJson(request);
+        if (!body.ok) { sendJson(response, 400, apiError('INVALID_JSON', 'O corpo deve ser um objeto JSON válido.')); return; }
+        if (body.value.username !== 'admin' || body.value.password !== 'admin') {
+          sendJson(response, 401, apiError('INVALID_CREDENTIALS', 'Usuário ou senha inválidos.'));
+          return;
+        }
+        const token = crypto.randomBytes(32).toString('base64url');
+        sessions.set(token, { username: 'admin', expiresAt: now() + sessionTtlMs });
+        response.setHeader('Set-Cookie', `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(sessionTtlMs / 1000)}`);
+        sendJson(response, 200, { user: { username: 'admin' } });
+        return;
+      }
+
+      if (pathname === '/api/admin/session' && request.method === 'GET') {
+        const session = getSession(request, sessions, now());
+        if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
+        sendJson(response, 200, { user: { username: session.username } });
+        return;
+      }
+
+      if (pathname === '/api/admin/logout' && request.method === 'POST') {
+        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+          sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
+          return;
+        }
+        const session = getSessionEntry(request, sessions, now());
+        response.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`);
+        if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
+        sessions.delete(session.token);
+        response.writeHead(204, { 'Cache-Control':'no-store' });
+        response.end();
+        return;
+      }
+
+      if (pathname === '/api/channels' && request.method === 'GET') {
+        const channels = db.prepare('SELECT id, number, name, description, category, mark, color, created_at FROM channels ORDER BY number ASC')
+          .all().map(row => ({
+            id: row.id, number: row.number, name: row.name, description: row.description,
+            category: row.category, mark: row.mark, color: row.color, createdAt: row.created_at
+          }));
+        sendJson(response, 200, { channels });
+        return;
+      }
+
+      const publicSchedule = pathname.match(/^\/api\/channels\/([^/]+)\/schedule$/);
+      if (publicSchedule && request.method === 'GET') {
+        try {
+          const schedule = getEffectiveSchedule(db, { channelId: publicSchedule[1], date: searchParams.get('date'), now });
+          sendJson(response, 200, schedule);
+        } catch (error) {
+          if (error instanceof ScheduleError) sendJson(response, error.status, apiError(error.code, error.message));
+          else sendJson(response, 500, apiError('INTERNAL_ERROR', 'Não foi possível consultar a programação.'));
+        }
+        return;
+      }
+
+      if (pathname === '/api/admin/channels' && request.method === 'POST') {
+        const session = getSession(request, sessions, now());
+        if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
+        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+          sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
+          return;
+        }
+        const body = await readJson(request);
+        if (!body.ok) { sendJson(response, 400, apiError('INVALID_JSON', 'O corpo deve ser um objeto JSON válido.')); return; }
+        const input = body.value;
+        if (!Number.isSafeInteger(input.number) || input.number <= 0 || typeof input.name !== 'string' || !input.name.trim()) {
+          sendJson(response, 400, apiError('INVALID_CHANNEL', 'Informe um número positivo e o nome do canal.'));
+          return;
+        }
+        const optional = ['description', 'category', 'mark', 'color'];
+        if (optional.some(key => input[key] !== undefined && typeof input[key] !== 'string')) {
+          sendJson(response, 400, apiError('INVALID_CHANNEL', 'Os campos visuais e a descrição devem ser texto.'));
+          return;
+        }
+        const channel = {
+          id: crypto.randomUUID(), number: input.number, name: input.name.trim(),
+          description: input.description || '', category: input.category || 'Geral',
+          mark: input.mark || input.name.trim().slice(0, 2).toUpperCase(), color: input.color || DEFAULT_CHANNEL_COLOR,
+          createdAt: new Date(now()).toISOString()
+        };
+        try {
+          db.prepare('INSERT INTO channels (id, number, name, description, category, mark, color, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(channel.id, channel.number, channel.name, channel.description, channel.category, channel.mark, channel.color, channel.createdAt);
+        } catch (error) {
+          if (String(error.message).includes('channels.number')) {
+            sendJson(response, 409, apiError('CHANNEL_NUMBER_CONFLICT', 'Esse número de canal já está em uso.'));
+            return;
+          }
+          throw error;
+        }
+        sendJson(response, 201, { channel });
+        return;
+      }
+
+      const adminSchedule = pathname.match(/^\/api\/admin\/channels\/([^/]+)\/schedules$/);
+      if (adminSchedule && request.method === 'POST') {
+        const session = getSession(request, sessions, now());
+        if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
+        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+          sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
+          return;
+        }
+        const body = await readJson(request);
+        if (!body.ok) { sendJson(response, 400, apiError('INVALID_JSON', 'O corpo deve ser um objeto JSON válido.')); return; }
+        try {
+          const schedule = await saveSchedule(db, {
+            channelId: adminSchedule[1], date: body.value.date, videoIds: body.value.videoIds, metadata, now
+          });
+          sendJson(response, 201, { schedule });
+        } catch (error) {
+          if (error instanceof ScheduleError) sendJson(response, error.status, apiError(error.code, error.message));
+          else sendJson(response, 500, apiError('SCHEDULE_SAVE_FAILED', 'Não foi possível salvar a programação; nenhuma alteração foi mantida.'));
+        }
+        return;
+      }
+
+      if (pathname === '/api/admin/videos/resolve' && request.method === 'POST') {
+        const session = getSession(request, sessions, now());
+        if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
+        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+          sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
+          return;
+        }
+        const body = await readJson(request);
+        if (!body.ok) { sendJson(response, 400, apiError('INVALID_JSON', 'O corpo deve ser um objeto JSON válido.')); return; }
+        if (!Array.isArray(body.value.urls) || body.value.urls.some(url => typeof url !== 'string')) {
+          sendJson(response, 400, apiError('INVALID_URLS', 'Informe uma lista de URLs em texto.'));
+          return;
+        }
+        const results = await Promise.all(body.value.urls.map(async url => {
+          const videoId = extractYouTubeId(url);
+          if (!videoId) return { url, ok: false, error: { code: 'INVALID_VIDEO_URL', message: 'URL do YouTube inválida ou não suportada.' } };
+          try {
+            const video = await metadata(videoId);
+            if (!Number.isSafeInteger(video.durationSeconds) || video.durationSeconds <= 0) {
+              throw Object.assign(new Error('VIDEO_DURATION_UNAVAILABLE'), { code: 'VIDEO_DURATION_UNAVAILABLE' });
+            }
+            if (video.isEmbeddable === false) {
+              throw Object.assign(new Error('VIDEO_NOT_EMBEDDABLE'), { code: 'VIDEO_NOT_EMBEDDABLE' });
+            }
+            return { url, videoId, ok: true, video };
+          } catch (error) {
+            const code = ['VIDEO_DURATION_UNAVAILABLE', 'VIDEO_NOT_EMBEDDABLE'].includes(error.code)
+              ? error.code : error.code || 'YOUTUBE_UNAVAILABLE';
+            return { url, videoId, ok: false, error: { code, message: videoErrorMessage(code) } };
+          }
+        }));
+        sendJson(response, 200, { results });
+        return;
+      }
+
+      sendJson(response, 404, apiError('NOT_FOUND', 'Rota da API não encontrada.'));
+      return;
+    }
+
+    if (pathname === '/admin' && ['GET', 'HEAD'].includes(request.method)) {
+      response.writeHead(308, { Location: '/admin/', 'Cache-Control': 'no-store' });
+      response.end();
+      return;
+    }
+    if (pathname === '/admin/' || pathname.startsWith('/admin/')) {
+      if (!['GET', 'HEAD'].includes(request.method)) { response.writeHead(405); response.end(); return; }
+      if (!fs.existsSync(adminRoot)) {
+        response.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        response.end('Painel ainda não compilado. Execute npm run build:admin.');
+        return;
+      }
+      const adminPath = pathname === '/admin/' ? '/index.html' : pathname.slice('/admin'.length);
+      let file = path.resolve(adminRoot, '.' + adminPath);
+      if (!file.startsWith(adminRoot + path.sep)) { response.writeHead(403); response.end(); return; }
+      if (!fs.existsSync(file) && !adminPath.startsWith('/assets/')) file = path.join(adminRoot, 'index.html');
+      fs.stat(file, (error, stat) => {
+        if (error || !stat.isFile()) { response.writeHead(404); response.end('Não encontrado'); return; }
+        response.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream',
+          'Content-Length': stat.size, 'Cache-Control': 'no-store', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
+        if (request.method === 'HEAD') response.end();
+        else fs.createReadStream(file).on('error', () => response.destroy()).pipe(response);
+      });
+      return;
+    }
+
+    if (!['GET','HEAD'].includes(request.method)) { response.writeHead(405); response.end(); return; }
+    const file = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
+    if (!file.startsWith(root + path.sep)) { response.writeHead(403); response.end(); return; }
+    fs.stat(file, (error, stat) => {
+      if (error || !stat.isFile()) { response.writeHead(404); response.end('Não encontrado'); return; }
+      response.writeHead(200, { 'Content-Type':types[path.extname(file)] || 'application/octet-stream',
+        'Content-Length':stat.size, 'Cache-Control':'no-store', 'Referrer-Policy':'strict-origin-when-cross-origin' });
+      if (request.method === 'HEAD') response.end();
+      else fs.createReadStream(file).on('error', () => response.destroy()).pipe(response);
+    });
+    } catch {
+      if (!response.headersSent) sendJson(response, 500, apiError('INTERNAL_ERROR', 'O servidor não conseguiu concluir a requisição.'));
+      else response.destroy();
+    }
+  });
+
+  if (ownsDatabase) server.on('close', () => db.close());
+  return server;
+}
+
+function apiError(code, message) { return { error: { code, message } }; }
+
+function sendJson(response, status, body) {
+  const json = JSON.stringify(body);
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(json)
+  });
+  response.end(json);
+}
+
+function hasJsonContentType(request) {
+  return /^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '');
+}
+
+function hasCompatibleOrigin(request) {
+  const origin = request.headers.origin;
+  const host = request.headers.host;
+  if (!origin || !host) return false;
+  try {
+    const parsed = new URL(origin);
+    const protocol = request.socket.encrypted ? 'https:' : 'http:';
+    return parsed.origin === `${protocol}//${host}`;
+  } catch { return false; }
+}
+
+function readJson(request) {
+  return new Promise(resolve => {
+    let raw = '';
+    let tooLarge = false;
+    request.setEncoding('utf8');
+    request.on('data', chunk => {
+      raw += chunk;
+      if (Buffer.byteLength(raw) > 1024 * 1024) tooLarge = true;
+    });
+    request.on('end', () => {
+      if (tooLarge) { resolve({ ok: false }); return; }
+      try {
+        const value = JSON.parse(raw);
+        resolve({ ok: value !== null && typeof value === 'object' && !Array.isArray(value), value });
+      } catch { resolve({ ok: false }); }
+    });
+    request.on('error', () => resolve({ ok: false }));
+  });
+}
+
+function getSessionEntry(request, sessions, timestamp) {
+  const token = (request.headers.cookie || '').split(';').map(part => part.trim())
+    .find(part => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
+  if (!token) return null;
+  const session = sessions.get(token);
+  if (!session || session.expiresAt <= timestamp) {
+    sessions.delete(token);
+    return null;
+  }
+  return { token, session };
+}
+
+function getSession(request, sessions, timestamp) {
+  return getSessionEntry(request, sessions, timestamp)?.session || null;
+}
+
+function extractYouTubeId(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  let url;
+  try { url = new URL(value.trim()); } catch { return null; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || (url.port && !['80', '443'].includes(url.port))) return null;
+  const host = url.hostname.toLowerCase();
+  let id = null;
+  if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(host)) {
+    if (url.pathname === '/watch') id = url.searchParams.get('v');
+    else if (/^\/shorts\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) id = url.pathname.split('/')[2];
+  } else if (host === 'youtu.be' || host === 'www.youtu.be') {
+    id = url.pathname.split('/').filter(Boolean)[0] || null;
+  }
+  return id && YOUTUBE_ID.test(id) ? id : null;
+}
+
+function videoErrorMessage(code) {
+  const messages = {
+    METADATA_NOT_CONFIGURED: 'Configure uma chave da API do YouTube para consultar vídeos.',
+    YOUTUBE_UNAVAILABLE: 'Não foi possível consultar os metadados do YouTube.',
+    VIDEO_NOT_FOUND: 'O vídeo não foi encontrado ou não está acessível.',
+    VIDEO_DURATION_UNAVAILABLE: 'O vídeo não tem uma duração conhecida e não pode entrar na programação.',
+    VIDEO_NOT_EMBEDDABLE: 'O vídeo não permite reprodução incorporada.'
+  };
+  return messages[code] || 'Não foi possível resolver esta URL do YouTube.';
+}
+
+if (require.main === module) {
+  try { process.loadEnvFile(path.resolve(__dirname, '../.env')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const port = Number(process.env.TV_PORT || 3000);
+  const server = createServer({ databasePath: process.env.SINTONIA_DATABASE_PATH || DEFAULT_DATABASE_PATH });
+  server.on('error', error => { console.error('Não foi possível iniciar o servidor: ' + error.message); process.exitCode = 1; });
+  server.listen(port, '0.0.0.0', () => {
+    console.log('Sintonia no computador: http://localhost:' + port + '/');
+    const addresses = Object.values(os.networkInterfaces()).flat().filter(address => address.family === 'IPv4' && !address.internal);
+    for (const address of addresses) console.log('Endereço para testar na TV: http://' + address.address + ':' + port + '/');
+    console.log('Detalhes YouTube: ' + (process.env.YOUTUBE_API_KEY ? 'API configurada' : 'defina YOUTUBE_API_KEY em .env para descrição, data e visualizações'));
+    console.log('Mantenha este terminal aberto. Encerre com Ctrl+C.');
+  });
+}
+
+module.exports = { createServer, extractYouTubeId };

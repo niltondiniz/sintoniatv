@@ -1,0 +1,27 @@
+{
+  "name": "sintonia-tv",
+  "version": "0.6.0",
+  "private": true,
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node scripts/serve.cjs",
+    "seed": "node scripts/seed.cjs",
+    "build:admin": "vite build --config admin/vite.config.mjs",
+    "test": "node --test tests/*.test.cjs",
+    "test:browser": "python3 tests/browser.py",
+    "build": "node scripts/build.cjs",
+    "package:tv": "ares-package dist/webos -o dist"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "@webos-tools/cli": "3.2.6",
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "@js-temporal/polyfill": "0.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

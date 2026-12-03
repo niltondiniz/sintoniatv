@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sintonia — teste local</title><style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{background:#f4f5f8;color:#222632;font:28px Arial;display:flex;align-items:center;justify-content:center}main{width:960px;padding:60px;background:white;border-radius:24px}h1{font-size:64px;letter-spacing:-3px;margin:0 0 25px}h1 span{color:#2459ed}p{color:#707787;line-height:1.5}label{display:block;margin-top:35px;font-size:24px}input,button{font:inherit;border-radius:10px;padding:20px;width:100%;margin-top:16px}input{border:2px solid #d4dbe7}button{background:#2459ed;color:white;border:0}input:focus,button:focus{outline:4px solid #90adff;outline-offset:5px}small{font-size:20px;display:block;color:#778090;margin-top:25px;line-height:1.5}#error{color:#b33737;font-size:22px}
+</style></head><body><main><h1>sintonia<span>.</span></h1><p>Conecte a TV ao servidor do seu computador.<br>Os dois precisam estar na mesma rede.</p><form id="form"><label for="address">Endereço da interface na rede interna</label><input id="address" type="url" inputmode="url" placeholder="http://IP-DO-COMPUTADOR:3000/" required autocomplete="off"><button id="open" type="submit">Abrir programação</button><p id="error" role="alert"></p></form><small>Inicie o servidor no computador com <b>npm start</b>.<br>A TV ainda precisa de internet para acessar o YouTube.</small></main><script>
+(function(){
+  var field=document.getElementById('address'),button=document.getElementById('open'),saved='';
+  try{saved=localStorage.getItem('sintonia.dev-server')||'';}catch(e){}
+  field.value=saved;if(saved)button.focus();else field.focus();
+  document.getElementById('form').onsubmit=function(event){
+    event.preventDefault();var address=field.value.trim();
+    try{var url=new URL(address);if((url.protocol!=='http:'&&url.protocol!=='https:')||url.username||url.password)throw new Error();
+      if(url.hostname==='localhost'||url.hostname==='127.0.0.1')throw new Error();
+      try{localStorage.setItem('sintonia.dev-server',url.href);}catch(e){}
+      location.href=url.href;
+    }catch(e){document.getElementById('error').textContent='Informe uma URL HTTP(S) com o IP do computador. localhost aponta para a própria TV.';}
+  };
+  document.addEventListener('keydown',function(event){
+    if(event.keyCode===40&&document.activeElement===field){event.preventDefault();button.focus();}
+    else if(event.keyCode===38){event.preventDefault();field.focus();}
+    else if(event.keyCode===461){event.preventDefault();window.close();}
+  });
+}());
+</script></body></html>
