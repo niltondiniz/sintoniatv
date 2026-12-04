@@ -5,7 +5,7 @@
 (function(){
   var field=document.getElementById('address'),button=document.getElementById('open'),saved='';
   try{saved=localStorage.getItem('sintonia.dev-server')||'';}catch(e){}
-  field.value=saved;if(saved)button.focus();else field.focus();
+  field.value=saved;if(saved){button.textContent='Verificando servidor…';button.disabled=true;var savedURL=new URL(saved);if(savedURL.pathname.slice(-1)!=='/')savedURL.pathname+='/';var check=new URL('api/health',savedURL.href);Promise.race([fetch(check.href,{cache:'no-store'}).then(function(response){if(!response.ok)throw new Error();return response.json();}),new Promise(function(_,reject){setTimeout(function(){reject(new Error());},3500);})]).then(function(health){if(health.ok)location.replace(savedURL.href);else throw new Error();}).catch(function(){button.textContent='Abrir programação';button.disabled=false;document.getElementById('error').textContent='O servidor salvo não respondeu. Confira o endereço e tente novamente.';field.focus();});}else field.focus();
   document.getElementById('form').onsubmit=function(event){
     event.preventDefault();var address=field.value.trim();
     try{var url=new URL(address);if((url.protocol!=='http:'&&url.protocol!=='https:')||url.username||url.password)throw new Error();

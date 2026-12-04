@@ -2,18 +2,28 @@
 
 const MAX_QUERY_CHARACTERS = 500;
 
-function buildYouTubeSearchPlan(prompt) {
+const MIN_VIDEO_DURATION_SECONDS = 10 * 60;
+const MAX_VIDEO_DURATION_SECONDS = 3 * 60 * 60;
+
+function buildYouTubeSearchPlan(prompt, { languageCode = null } = {}) {
   const original = typeof prompt === 'string' ? prompt.trim().replace(/\s+/g, ' ') : '';
   if (!original) throw new TypeError('prompt must be a non-empty string');
   const query = original.slice(0, MAX_QUERY_CHARACTERS).trim();
-  const constraints = parseDurationConstraints(original);
-  const relevanceLanguage = detectLanguage(original);
+  const requestedDuration = parseDurationConstraints(original);
+  const constraints = {
+    minDurationSeconds:Math.max(MIN_VIDEO_DURATION_SECONDS, requestedDuration.minDurationSeconds || MIN_VIDEO_DURATION_SECONDS),
+    maxDurationSeconds:Math.min(MAX_VIDEO_DURATION_SECONDS, requestedDuration.maxDurationSeconds || MAX_VIDEO_DURATION_SECONDS),
+    ...(languageCode ? { languageCode } : {})
+  };
+  const relevanceLanguage = isLanguageCode(languageCode) ? languageCode : detectLanguage(original);
   return {
     queries:[{ query, ...(relevanceLanguage ? { relevanceLanguage } : {}) }],
     constraints,
     warnings:[
       ...(original.length > MAX_QUERY_CHARACTERS ? ['A busca foi limitada aos primeiros 500 caracteres do prompt.'] : []),
-      'A relevância de idioma, nível e temas depende do texto indexado pelo YouTube; a API não analisa o áudio nem o conteúdo integral do vídeo.'
+      'A busca aplica vídeos públicos, incorporáveis e entre 10 minutos e 3 horas. A API não oferece um campo que identifique vídeos exclusivos para membros; esse bloqueio não pode ser garantido apenas pelos metadados públicos.',
+      'A marca de vídeo incorporável não garante reprodução em todos os casos: restrições da plataforma ou reclamações de terceiros ainda podem bloquear o player.',
+      ...(languageCode ? ['O idioma selecionado é conferido pelo metadado do áudio padrão; vídeos sem idioma de áudio informado são descartados.'] : ['Sem idioma selecionado, a busca pode retornar vídeos em qualquer idioma.'])
     ]
   };
 }
@@ -60,4 +70,6 @@ function detectLanguage(text) {
   return null;
 }
 
-module.exports = { buildYouTubeSearchPlan, parseDurationConstraints, MAX_QUERY_CHARACTERS };
+function isLanguageCode(value) { return typeof value === 'string' && /^[a-z]{2}(?:-[A-Za-z0-9]{2,8})?$/.test(value); }
+
+module.exports = { buildYouTubeSearchPlan, parseDurationConstraints, MAX_QUERY_CHARACTERS, MIN_VIDEO_DURATION_SECONDS, MAX_VIDEO_DURATION_SECONDS };

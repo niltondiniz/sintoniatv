@@ -55,9 +55,9 @@ class GenerationRepository {
       const id = crypto.randomUUID();
       const createdAt = new Date(this.now()).toISOString();
       this.db.prepare(`INSERT INTO ai_generations
-        (id, channel_id, date, prompt, request_hash, status, idempotency_key, created_at)
-        VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`)
-        .run(id, input.channelId, input.date, input.prompt, requestHash, input.idempotencyKey, createdAt);
+        (id, channel_id, date, prompt, request_hash, status, idempotency_key, created_at, language_code)
+        VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`)
+        .run(id, input.channelId, input.date, input.prompt, requestHash, input.idempotencyKey, createdAt, input.languageCode || null);
       const generation = this.findById(id);
       this.db.exec('COMMIT');
       return { generation, reused: false };
@@ -138,7 +138,9 @@ class GenerationRepository {
 }
 
 function hashRequest(input) {
-  return crypto.createHash('sha256').update(JSON.stringify([input.channelId, input.date, input.prompt])).digest('hex');
+  const request = [input.channelId, input.date, input.prompt];
+  if (input.languageCode) request.push(input.languageCode);
+  return crypto.createHash('sha256').update(JSON.stringify(request)).digest('hex');
 }
 
 const COLUMN_NAMES = Object.freeze({
@@ -150,7 +152,7 @@ const COLUMN_NAMES = Object.freeze({
 function mapRow(row) {
   if (!row) return null;
   return {
-    id: row.id, channelId: row.channel_id, date: row.date, prompt: row.prompt,
+    id: row.id, channelId: row.channel_id, date: row.date, prompt: row.prompt, languageCode:row.language_code || null,
     requestHash: row.request_hash, constraints: parseJson(row.constraints_json), status: row.status,
     stage: row.stage, result: parseJson(row.result_json), model: row.model,
     usage: parseJson(row.usage_json), errorCode: row.error_code, errorMessage: row.error_message,

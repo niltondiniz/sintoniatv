@@ -142,9 +142,11 @@ h1{line-height:1.18;margin:.35em 0;overflow-wrap:anywhere}
 .live-pill[data-state="paused"]{background:#f5e4bf;color:#81520b}
 :root[data-theme="dark"] .live-pill[data-state="paused"]{background:#4b381b;color:#ffc45f}
 .live-pill[data-state="behind"],.live-pill[data-state="loading"]{background:var(--soft);color:var(--secondary)}
-#sync-button .live-dot{color:var(--muted)}
-#sync-button[data-at-live="true"] .live-dot{color:var(--live)}
-#sync-button[data-at-live="false"]{color:var(--secondary)}
+.live-pill{border:0;cursor:pointer;font:inherit;font-size:.6em;padding:.4em .65em}
+.live-pill:hover{filter:brightness(.96)}
+.player-actions .icon-button{flex:0 0 2.5em;width:2.5em;padding:.35em}
+.player-actions #captions-button[aria-pressed="true"]{color:var(--blue);background:var(--selected);border-color:var(--selected-border)}
+.player-actions #fullscreen-button{flex:1 1 auto}
 button.primary{background:#2459ed;border-color:#2459ed;color:white}
 .brand-icon{background:#2459ed}
 .tv-tag{background:var(--soft);color:var(--secondary)}
@@ -275,3 +277,14 @@ button.primary{background:#2459ed;border-color:#2459ed;color:white}
 .program .program-copy strong{display:block;min-width:0;line-height:1.15}
 .program-description{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.77em;line-height:1.15;color:var(--muted);font-weight:400}
 .program small{flex-shrink:0}
+.player-actions .icon-button,.player-actions .details-button,.player-actions #fullscreen-button{flex:1 1 0}
+.channel-info{position:absolute;left:2.2%;bottom:3.2%;z-index:3;display:flex;flex-direction:column;gap:.12em;max-width:50%;padding:.55em .8em;border:1px solid #ffffff30;border-radius:8px;background:#090b10dc;color:#fff;box-shadow:0 4px 18px #0005;pointer-events:none;animation:channel-info-in .18s ease-out}
+.channel-info[hidden]{display:none}
+.channel-info strong{font-size:.78em;letter-spacing:.08em}
+.channel-info span{font-size:.9em;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@keyframes channel-info-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+.channel-entry-dialog{width:min(92vw,520px)}
+.channel-entry-value{display:block;min-height:2.4em;margin:.8em 0;padding:.55em .8em;border:1px solid var(--line);border-radius:8px;background:var(--soft);font-size:1.2em;font-weight:700;letter-spacing:.12em;text-align:center}
+.channel-keypad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.45em}
+.channel-keypad button{min-height:2.6em;font-size:1.05em}
+.channel-entry-message{min-height:1.4em;margin:.45em 0;color:var(--secondary);font-size:.8em}

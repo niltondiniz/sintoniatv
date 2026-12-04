@@ -19,7 +19,7 @@ function createGenerationRunner({ repository, clients, config, now = Date.now } 
     };
     let constraints = {};
     try {
-      const plan = buildYouTubeSearchPlan(generation.prompt);
+      const plan = buildYouTubeSearchPlan(generation.prompt, { languageCode:generation.languageCode });
       constraints = { ...plan.constraints, query:plan.queries[0].query };
       repository.setStage(id, 'searching', { constraints, usage, model:ENGINE });
 

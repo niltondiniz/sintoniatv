@@ -59,6 +59,12 @@ function createServer(options = {}) {
     }
 
     if (pathname.startsWith('/api/')) {
+      if (pathname === '/api/health' && ['GET', 'HEAD'].includes(request.method)) {
+        const payload = JSON.stringify({ ok:true });
+        response.writeHead(200, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store', 'Access-Control-Allow-Origin':'*', 'Content-Length':Buffer.byteLength(payload) });
+        response.end(request.method === 'HEAD' ? undefined : payload);
+        return;
+      }
       if (pathname.startsWith('/api/videos/') && ['GET', 'HEAD'].includes(request.method)) {
         let status = 200, body;
         try { body = await metadata(pathname.slice('/api/videos/'.length)); }

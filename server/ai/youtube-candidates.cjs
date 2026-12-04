@@ -67,6 +67,7 @@ async function collectYouTubeCandidates(youtube, { queries, constraints = {}, li
       description:video.description || '',
       channelTitle:video.channelTitle || search.channelTitle || '',
       channelId:video.channelId || search.channelId || '',
+      defaultAudioLanguage:video.defaultAudioLanguage || null,
       publishedAt:video.publishedAt || search.publishedAt || null,
       url:`https://www.youtube.com/watch?v=${id}`,
       duration:video.duration || null,
@@ -84,7 +85,9 @@ async function collectYouTubeCandidates(youtube, { queries, constraints = {}, li
 
 function isEligible(video, constraints) {
   if (!Number.isSafeInteger(video.durationSeconds) || video.durationSeconds <= 0) return false;
-  if (video.isEmbeddable === false || video.privacyStatus === 'private' || video.isLive) return false;
+  if (video.isEmbeddable !== true || video.privacyStatus !== 'public' || video.isLive) return false;
+  const language = constraints.languageCode;
+  if (language && (!video.defaultAudioLanguage || video.defaultAudioLanguage.toLowerCase().split('-')[0] !== language.toLowerCase().split('-')[0])) return false;
   if (!availableInBrazil(video.regionRestriction)) return false;
   const min = durationConstraint(constraints.minDurationSeconds, constraints.minimumDurationSeconds);
   const max = durationConstraint(constraints.maxDurationSeconds, constraints.maximumDurationSeconds);

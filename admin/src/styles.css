@@ -116,6 +116,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .ai-generation-panel>label span { color: #99a2b3; font-size: 10px; font-weight: 450; }
 .ai-generation-panel textarea { width: 100%; min-height: 78px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 10px 11px; color: var(--ink); font: inherit; font-size: 12px; outline: none; }
 .ai-generation-panel textarea:focus { border-color: #8ca8ff; box-shadow: 0 0 0 3px #3464f414; }
+.ai-language-field { display: grid; grid-template-columns: 150px minmax(160px, 230px) 1fr; align-items: center; gap: 10px; margin-top: 10px; }
+.ai-language-field>label { color: #505b71; font-size: 11px; font-weight: 670; }
+.ai-language-field select { min-height: 36px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; }
+.ai-language-field small { color: #929bad; font-size: 10px; line-height: 1.4; }
 .ai-generation-actions { display: flex; align-items: center; gap: 12px; margin-top: 9px; }
 .ai-generation-actions>span, .ai-status { color: #929bad; font-size: 10px; line-height: 1.5; }
 .ai-status { margin: 10px 0 0; color: #365ac0; }
@@ -303,6 +307,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .create-card p { font-size: 10px; }
   .create-card>.primary-button { width: 100%; }
   .composer, .saved-panel { padding: 15px; }
+  .ai-language-field { grid-template-columns: 1fr; gap: 6px; }
+  .ai-language-field select { width: 100%; }
   .composer-title h2, .saved-header h2 { font-size: 16px; }
   .heading-date { display: block; margin-top: 3px; font-size: 11px; }
   .url-input-row { flex-direction: column; }

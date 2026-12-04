@@ -5,10 +5,13 @@
   var program = ProgramGuide.create();
   var selectedCategory = storageRead('sintonia.category') || 'Todos', guideOffset = 0, guideStart = 0, guideSpan = 1800000;
   var paused = false, timeshift = false, lastFocus = null, dialogFocus = null, lastGuideKey = '';
+  var numberBuffer = '', numberBufferTimer = null, channelInfoTimer = null, channelInfoChannelId = null;
+  var captionsEnabled = storageRead('sintonia.captions') === 'true';
   var favorites = null, favoritesOnly = storageRead('sintonia.favoritesOnly') === 'true';
   var activeScheduleDate = '', lastObservedDate = '', channelLoadKey = '', channelLoadToken = 0, refreshInFlight = false, initializing = false;
   var retryAction = null;
   var settings = document.getElementById('settings'), exitDialog = document.getElementById('exit-dialog');
+  var channelDialog = document.getElementById('channel-entry-dialog');
   var detailsDialog = document.getElementById('video-details'), detailsRequest = 0, detailsAbort = null;
   var detailsReturnToWatch = false;
   var playbackState = 'loading';
@@ -69,9 +72,9 @@
   function updatePlayButton() {
     var playing = player.playing;
     var blocked = player.autoplayFailed;
-    el('play-button').innerHTML = icon(playing ? 'pause' : 'play') + '<span>' + (playing ? 'Pausar' : blocked ? 'Iniciar' : 'Reproduzir') + '</span>';
+    el('play-button').innerHTML = icon(playing ? 'pause' : 'play');
     el('play-button').setAttribute('aria-label', playing ? 'Pausar reprodução' : blocked ? 'Iniciar vídeo com som' : 'Iniciar reprodução');
-    el('play-button').title = blocked ? 'Iniciar com som — pressione OK' : '';
+    el('play-button').title = playing ? 'Pausar reprodução' : blocked ? 'Iniciar com som — pressione OK' : 'Iniciar reprodução';
   }
   function applyTheme(theme) {
     theme = theme === 'dark' ? 'dark' : 'light';
@@ -130,8 +133,10 @@
     var status = !activeSlot ? 'error' : player.autoplayFailed ? 'waiting' : paused ? 'paused' : playbackState === 'error' ? 'error' : !player.playing ? 'loading' : atLive ? 'live' : 'behind';
     el('playback-status').setAttribute('data-state', status);
     text('playback-status-label', { waiting: 'INICIAR', paused: 'PAUSADO', error: activeSlot ? 'INDISPONÍVEL' : 'FORA DO AR', loading: 'CONECTANDO', live: 'AO VIVO', behind: 'FORA DO AO VIVO' }[status]);
-    el('sync-button').setAttribute('data-at-live', String(atLive));
-    el('sync-button').title = !activeSlot ? 'Este canal não tem programação disponível' : atLive ? 'Você está no ponto ao vivo da grade' : 'Voltar ao ponto ao vivo da grade';
+    el('playback-status').setAttribute('data-at-live', String(atLive));
+    el('playback-status').setAttribute('aria-pressed', String(atLive));
+    el('playback-status').setAttribute('aria-label', !activeSlot ? 'Canal sem programação' : atLive ? 'Você está ao vivo' : 'Voltar ao ponto ao vivo');
+    el('playback-status').title = !activeSlot ? 'Este canal não tem programação disponível' : atLive ? 'Você está no ponto ao vivo da grade' : 'Voltar ao ponto ao vivo da grade';
   }
   function showNoChannels() {
     channels = []; activeChannel = null; activeSlot = null; activeScheduleDate = '';
@@ -199,6 +204,7 @@
   }
   function setOffAir(channel, date) {
     activeChannel = channel; activeSlot = null; activeScheduleDate = date;
+    showChannelInfo(channel);
     paused = false; timeshift = false; playbackState = 'off-air';
     player.pause(); paused = false; view.setPlaying(false); view.guide(); el('media-host').hidden = true;
     text('channel-number', 'CH ' + channel.number); text('channel-name', channel.name);
@@ -212,6 +218,7 @@
   function tune(channel, force) {
     if (!channel) return;
     activeChannel = channel;
+    if (channelInfoChannelId !== channel.id) showChannelInfo(channel);
     var now = Date.now(), date = program.currentDate(now);
     if (!program.hasSchedule(channel.id, date)) {
       activeSlot = null; activeScheduleDate = date; playbackState = 'loading';
@@ -350,7 +357,7 @@
       return !node.hidden && node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
     });
   }
-  function dialogScope() { return !settings.hidden ? settings : !detailsDialog.hidden ? detailsDialog : !exitDialog.hidden ? exitDialog : null; }
+  function dialogScope() { return !channelDialog.hidden ? channelDialog : !settings.hidden ? settings : !detailsDialog.hidden ? detailsDialog : !exitDialog.hidden ? exitDialog : null; }
   function moveFocus(direction) {
     var scope = dialogScope(), items = focusable(scope), current = document.activeElement;
     if (items.indexOf(current) < 0) { if (items.length) items[0].focus(); return; }
@@ -445,6 +452,73 @@
     if (index < 0) { tune(delta > 0 ? list[0] : list[list.length - 1]); return; }
     tune(list[(index + delta + list.length) % list.length]);
   }
+  function showChannelInfo(channel) {
+    if (!channel) return;
+    channelInfoChannelId = channel.id;
+    text('channel-info-number', 'CH ' + channel.number);
+    text('channel-info-name', channel.name);
+    el('channel-info').hidden = false;
+    clearTimeout(channelInfoTimer);
+    channelInfoTimer = setTimeout(function () { el('channel-info').hidden = true; }, 4500);
+  }
+  function normalizedChannelNumber(value) { return String(value || '').replace(/^0+(?=\d)/, ''); }
+  function channelForNumber(value) {
+    var normalized = normalizedChannelNumber(value);
+    return channels.find(function (channel) { return normalizedChannelNumber(channel.number) === normalized; }) || null;
+  }
+  function updateChannelEntry() {
+    var exact = numberBuffer ? channelForNumber(numberBuffer) : null;
+    el('channel-entry-value').textContent = numberBuffer || 'Digite o número';
+    el('channel-entry-message').textContent = !numberBuffer ? '' : exact ? 'CH ' + exact.number + ' · ' + exact.name : channels.some(function (channel) { return normalizedChannelNumber(channel.number).indexOf(normalizedChannelNumber(numberBuffer)) === 0; }) ? 'Continue digitando…' : 'Nenhum canal com esse número.';
+    el('channel-entry-tune').disabled = !exact;
+  }
+  function appendChannelDigit(digit, direct) {
+    if (!/^\d$/.test(digit)) return;
+    numberBuffer = (numberBuffer + digit).slice(-6);
+    updateChannelEntry();
+    if (!direct) return;
+    el('channel-info-number').textContent = 'CH ' + numberBuffer;
+    var exact = channelForNumber(numberBuffer);
+    el('channel-info-name').textContent = exact ? exact.name : 'Sintonizando canal…';
+    el('channel-info').hidden = false;
+    clearTimeout(channelInfoTimer); clearTimeout(numberBufferTimer);
+    numberBufferTimer = setTimeout(function () {
+      var channel = channelForNumber(numberBuffer), requested = numberBuffer;
+      numberBuffer = ''; updateChannelEntry();
+      if (channel) tuneNumberChannel(channel);
+      else {
+        el('channel-info-number').textContent = 'CH ' + requested;
+        el('channel-info-name').textContent = 'Canal não encontrado';
+        channelInfoTimer = setTimeout(function () { el('channel-info').hidden = true; }, 2200);
+      }
+    }, 1100);
+  }
+  function openChannelEntry() {
+    clearTimeout(numberBufferTimer); numberBuffer = ''; updateChannelEntry();
+    openDialog(channelDialog, 'channel-entry-digit-1');
+  }
+  function tuneNumberChannel(channel) {
+    if (!channel) return;
+    if (!visibleChannels().some(function (item) { return item.id === channel.id; })) {
+      selectedCategory = 'Todos'; favoritesOnly = false;
+      storageWrite('sintonia.category', selectedCategory); storageWrite('sintonia.favoritesOnly', 'false');
+      drawGuide();
+    }
+    numberBuffer = ''; updateChannelEntry(); showChannelInfo(channel); tune(channel);
+  }
+  function commitChannelNumber() {
+    if (!numberBuffer) return;
+    clearTimeout(numberBufferTimer);
+    var requested = numberBuffer, channel = channelForNumber(requested);
+    numberBuffer = ''; updateChannelEntry();
+    if (channel) tuneNumberChannel(channel);
+    else {
+      el('channel-info-number').textContent = 'CH ' + requested;
+      el('channel-info-name').textContent = 'Canal não encontrado';
+      el('channel-info').hidden = false;
+      clearTimeout(channelInfoTimer); channelInfoTimer = setTimeout(function () { el('channel-info').hidden = true; }, 2200);
+    }
+  }
   function openDialog(dialog, focusId) {
     view.guide(); dialogFocus = document.activeElement; view.setBlocked(true);
     dialog.hidden = false; el(focusId).focus();
@@ -459,6 +533,7 @@
     if (returnToWatch) { detailsReturnToWatch = false; view.watch('details-close'); }
   }
   function back() {
+    if (!channelDialog.hidden) { closeDialog(channelDialog); return; }
     if (!settings.hidden) { closeDialog(settings); return; }
     if (!detailsDialog.hidden) { closeDialog(detailsDialog); return; }
     if (!exitDialog.hidden) { closeDialog(exitDialog); return; }
@@ -472,6 +547,23 @@
       if (player.autoplayFailed) { if (player.volume === 0) player.setVolume(lastAudibleVolume || 50); player.setMuted(false); }
       timeshift = true; player.play();
     }
+  }
+  function syncToLive() {
+    if (!activeChannel) return;
+    var slot = program.resolve(activeChannel.id, Date.now()); paused = false; timeshift = false;
+    if (slot && player.ready && activeSlot && activeSlot.key === slot.key) player.seek(slot.offset);
+    else tune(activeChannel, true);
+  }
+  function updateCaptionsButton() {
+    var button = el('captions-button');
+    button.setAttribute('aria-pressed', String(captionsEnabled));
+    button.setAttribute('aria-label', captionsEnabled ? 'Desativar legendas' : 'Ativar legendas');
+    button.title = (captionsEnabled ? 'Desativar legendas' : 'Ativar legendas') + ' · C';
+  }
+  function toggleCaptions() {
+    captionsEnabled = !captionsEnabled;
+    storageWrite('sintonia.captions', String(captionsEnabled));
+    player.setCaptionsEnabled(captionsEnabled); updateCaptionsButton();
   }
   function renderDetails(episode, metadata, status) {
     text('details-title', metadata.title || episode.title);
@@ -521,14 +613,22 @@
   el('fullscreen-button').onclick = function () { view.watch('button'); };
   el('previous-channel').onclick = function () { zap(-1); };
   el('next-channel').onclick = function () { zap(1); };
-  el('play-button').onclick = togglePlayback;
-  el('retry-button').onclick = function () { if (retryAction) retryAction(); };
-  el('sync-button').onclick = function () {
-    if (!activeChannel) return;
-    var slot = program.resolve(activeChannel.id, Date.now()); paused = false; timeshift = false;
-    if (slot && player.ready && activeSlot && activeSlot.key === slot.key) player.seek(slot.offset);
-    else tune(activeChannel, true);
+  el('channel-entry-button').onclick = openChannelEntry;
+  Array.prototype.forEach.call(channelDialog.querySelectorAll('[data-channel-digit]'), function (button) {
+    button.onclick = function () { appendChannelDigit(button.getAttribute('data-channel-digit'), false); };
+  });
+  el('channel-entry-clear').onclick = function () { numberBuffer = ''; updateChannelEntry(); };
+  el('channel-entry-delete').onclick = function () { numberBuffer = numberBuffer.slice(0, -1); updateChannelEntry(); };
+  el('channel-entry-cancel').onclick = function () { numberBuffer = ''; closeDialog(channelDialog); };
+  el('channel-entry-tune').onclick = function () {
+    var channel = channelForNumber(numberBuffer);
+    if (channel) { closeDialog(channelDialog); tuneNumberChannel(channel); }
   };
+  el('play-button').onclick = togglePlayback;
+  el('captions-button').onclick = toggleCaptions;
+  el('playback-status').onclick = syncToLive;
+  el('fullscreen-button').innerHTML = icon('fullscreen');
+  el('retry-button').onclick = function () { if (retryAction) retryAction(); };
   el('settings-button').onclick = function () { openDialog(settings, 'idle-select'); };
   el('close-settings').onclick = function () { closeDialog(settings); };
   el('idle-select').value = String(idleMs);
@@ -551,6 +651,19 @@
       if (!event.repeat) { if (!detailsDialog.hidden) closeDialog(detailsDialog); else if (!dialogScope()) showDetails(); }
       return;
     }
+    if (code === 403 || key === 'ColorF0Red' || key === 'Red') { event.preventDefault(); if (!event.repeat) syncToLive(); return; }
+    if (code === 404 || key === 'ColorF1Green' || key === 'Green') { event.preventDefault(); if (!event.repeat) { if (!detailsDialog.hidden) closeDialog(detailsDialog); else if (!dialogScope()) showDetails(); } return; }
+    if (code === 405 || key === 'ColorF2Yellow' || key === 'Yellow') { event.preventDefault(); if (!event.repeat && activeChannel) toggleFavorite(activeChannel.id); return; }
+    if (code === 406 || key === 'ColorF3Blue' || key === 'Blue') { event.preventDefault(); if (!event.repeat) { if (view.mode === 'watch') view.guide(); else view.watch('key'); } return; }
+    if (!dialogScope() && (key === 'c' || key === 'C')) { event.preventDefault(); if (!event.repeat) toggleCaptions(); return; }
+    var numericKey = /^\d$/.test(key) ? key : /^(?:Digit|Numpad)(\d)$/.exec(key);
+    var digit = typeof numericKey === 'string' ? numericKey : numericKey ? numericKey[1] : code >= 48 && code <= 57 ? String(code - 48) : code >= 96 && code <= 105 ? String(code - 96) : '';
+    if (digit) {
+      if (!dialogScope() || dialogScope() === channelDialog) {
+        event.preventDefault(); if (!event.repeat) appendChannelDigit(digit, !dialogScope()); return;
+      }
+    }
+    if (numberBuffer && !dialogScope() && code === 13) { event.preventDefault(); commitChannelNumber(); return; }
     if (dialogScope() && event.target.tagName === 'SELECT') {
       if (code === 38 || code === 40) { event.preventDefault(); moveFocus(code === 38 ? 'up' : 'down'); }
       else if (code === 37 || code === 39) {
@@ -623,6 +736,7 @@
   if (savedVolume !== null && /^\d{1,3}$/.test(savedVolume)) player.setVolume(Number(savedVolume));
   // A abertura sempre prioriza som ligado, conforme a preferência do produto.
   if (player.volume === 0) player.setVolume(lastAudibleVolume || 50);
+  player.setCaptionsEnabled(captionsEnabled); updateCaptionsButton();
   player.setMuted(false);
   updateAudioUI();
   drawCategories(); updateIdleHint(); updateClock();

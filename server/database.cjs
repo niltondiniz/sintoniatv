@@ -70,7 +70,8 @@ const MIGRATIONS = [
    );
    CREATE INDEX ai_generations_channel_date_idx ON ai_generations(channel_id, date, created_at DESC);
    CREATE UNIQUE INDEX ai_generations_single_active_idx ON ai_generations((1))
-     WHERE status IN ('queued', 'running');`
+     WHERE status IN ('queued', 'running');`,
+  `ALTER TABLE ai_generations ADD COLUMN language_code TEXT;`
 ];
 
 function createDatabase(options = {}) {

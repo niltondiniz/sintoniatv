@@ -100,6 +100,7 @@ function normalizeVideo(item, now) {
     description: snippet.description || '',
     channelTitle: snippet.channelTitle || '',
     channelId: snippet.channelId || '',
+    defaultAudioLanguage: snippet.defaultAudioLanguage || null,
     publishedAt: snippet.publishedAt || null,
     viewCount: /^\d+$/.test(String(stats.viewCount)) ? String(stats.viewCount) : null,
     duration: contentDetails.duration || null,

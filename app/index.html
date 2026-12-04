@@ -19,15 +19,16 @@
       <div id="video-stage" class="video-stage">
         <div id="media-host" class="media-host"></div>
         <div id="player-message" class="player-message" role="status"><span class="signal-icon" data-icon="tv"></span><strong id="player-message-title">Preparando seu canal</strong><span id="player-message-detail">A programação já vai começar.</span><button id="retry-button" hidden>Tentar novamente</button></div>
+        <div id="channel-info" class="channel-info" hidden aria-live="polite"><strong id="channel-info-number"></strong><span id="channel-info-name"></span></div>
       </div>
       <aside class="now-panel guide-only">
-        <div class="panel-top"><span id="playback-status" class="live-pill" role="status"><i></i><span id="playback-status-label">AO VIVO</span></span><div class="panel-channel"><span id="channel-number" class="channel-number">CH 101</span><button id="favorite-button" class="icon-button favorite-button" aria-label="Favoritar canal" aria-pressed="false"></button></div></div>
+        <div class="panel-top"><button id="playback-status" class="live-pill" type="button" aria-label="Voltar ao ponto ao vivo" aria-pressed="true"><i></i><span id="playback-status-label" aria-live="polite">AO VIVO</span></button><div class="panel-channel"><span id="channel-number" class="channel-number">CH 101</span><button id="favorite-button" class="icon-button favorite-button" aria-label="Favoritar canal" aria-pressed="false"></button></div></div>
         <div class="now-content"><div id="channel-name" class="eyebrow"></div><h1 id="episode-title"></h1><p id="episode-author" class="author"></p><p id="channel-description" class="description"></p></div>
         <div class="progress-section"><div class="progress-track"><span id="progress-fill"></span></div><div class="progress-caption"><span id="episode-time"></span><span id="remaining"></span></div></div>
         <div class="next-card"><span class="eyebrow muted">A SEGUIR</span><strong id="next-title"></strong><span id="next-time"></span></div>
-        <div class="player-actions"><button id="play-button" aria-label="Pausar reprodução"><span data-icon="pause"></span><span>Pausar</span></button><button id="sync-button" aria-label="Voltar ao ponto ao vivo"><span class="live-dot" aria-hidden="true"></span><span>Ao vivo</span></button><button id="details-button" class="icon-button details-button" aria-label="Sobre este vídeo" title="Sobre este vídeo · Info / I" aria-haspopup="dialog" data-icon="info"></button><button id="fullscreen-button" class="primary"><span data-icon="fullscreen"></span><span>Tela cheia</span></button></div>
+        <div class="player-actions"><button id="play-button" class="icon-button" aria-label="Pausar reprodução" title="Pausar reprodução"><span data-icon="pause"></span></button><button id="captions-button" class="icon-button" aria-label="Ativar legendas" aria-pressed="false" title="Ativar legendas · AD/SAP" data-icon="captions"></button><button id="details-button" class="icon-button details-button" aria-label="Sobre este vídeo" title="Sobre este vídeo · Info / I" aria-haspopup="dialog" data-icon="info"></button><button id="fullscreen-button" class="primary icon-button" aria-label="Tela cheia" title="Tela cheia"><span data-icon="fullscreen"></span></button></div>
         <div class="volume-controls"><button id="mute-button" class="icon-button" aria-label="Silenciar vídeo" aria-pressed="false" title="Silenciar · M" data-icon="volume"></button><input id="volume-slider" type="range" min="0" max="100" step="5" value="100" aria-label="Volume do vídeo"><output id="volume-value" for="volume-slider">100%</output></div>
-        <div class="zap-actions"><button id="previous-channel" aria-label="Canal anterior" title="Canal anterior"><span data-icon="previous"></span><span class="sr-only">Canal anterior</span></button><button id="next-channel" aria-label="Próximo canal" title="Próximo canal"><span class="sr-only">Próximo canal</span><span data-icon="next"></span></button></div>
+        <div class="zap-actions"><button id="previous-channel" aria-label="Canal anterior" title="Canal anterior"><span data-icon="previous"></span><span class="sr-only">Canal anterior</span></button><button id="channel-entry-button" aria-label="Selecionar canal pelo número" title="Selecionar canal pelo número">123</button><button id="next-channel" aria-label="Próximo canal" title="Próximo canal"><span class="sr-only">Próximo canal</span><span data-icon="next"></span></button></div>
       </aside>
     </section>
 
@@ -37,7 +38,7 @@
       <div id="channel-rows" class="channel-rows"></div>
       <div id="empty-channels" class="empty-channels" hidden>Nenhum canal nesta categoria.</div>
     </section>
-    <footer class="footer guide-only"><span><kbd>↑ ↓ ← →</kbd> Navegar <kbd>OK</kbd> Selecionar <kbd>Info / I</kbd> Detalhes <kbd>Voltar</kbd> Retornar</span><span id="idle-hint">Só vídeo após 20 s sem interação</span><span class="footer-brand">FEITO PARA ASSISTIR.</span></footer>
+    <footer class="footer guide-only"><span><kbd>↑ ↓ ← →</kbd> Navegar <kbd>OK</kbd> Selecionar <kbd>123</kbd> Canal <kbd>Info / I</kbd> Detalhes <kbd>Voltar</kbd> Retornar</span><span id="idle-hint">Só vídeo após 20 s sem interação</span><span class="footer-brand">FEITO PARA ASSISTIR.</span></footer>
   </main>
 
   <section id="settings" class="dialog-backdrop" hidden>
@@ -54,6 +55,20 @@
     </div>
   </section>
   <section id="exit-dialog" class="dialog-backdrop" hidden><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="exit-title"><h2 id="exit-title">Sair da Sintonia?</h2><p>Você pode voltar à sua programação quando quiser.</p><div class="exit-actions"><button id="cancel-exit" class="primary">Continuar assistindo</button><button id="confirm-exit">Sair do app</button></div></div></section>
+  <section id="channel-entry-dialog" class="dialog-backdrop" hidden>
+    <div class="dialog channel-entry-dialog" role="dialog" aria-modal="true" aria-labelledby="channel-entry-title">
+      <span class="eyebrow">SINTONIA DIRETA</span><h2 id="channel-entry-title">Selecionar canal</h2>
+      <output id="channel-entry-value" class="channel-entry-value" aria-live="polite">Digite o número</output>
+      <div class="channel-keypad" aria-label="Teclado numérico">
+        <button id="channel-entry-digit-1" data-channel-digit="1">1</button><button data-channel-digit="2">2</button><button data-channel-digit="3">3</button>
+        <button data-channel-digit="4">4</button><button data-channel-digit="5">5</button><button data-channel-digit="6">6</button>
+        <button data-channel-digit="7">7</button><button data-channel-digit="8">8</button><button data-channel-digit="9">9</button>
+        <button id="channel-entry-clear">Limpar</button><button data-channel-digit="0">0</button><button id="channel-entry-delete" aria-label="Apagar último dígito">⌫</button>
+      </div>
+      <p id="channel-entry-message" class="channel-entry-message" role="status"></p>
+      <div class="exit-actions"><button id="channel-entry-cancel">Cancelar</button><button id="channel-entry-tune" class="primary" disabled>Sintonizar</button></div>
+    </div>
+  </section>
   <script src="icons.js"></script><script src="config.js"></script><script src="core.js"></script><script src="program-guide.js"></script><script src="favorites.js"></script><script src="player.js"></script><script src="app.js"></script>
 </body>
 </html>

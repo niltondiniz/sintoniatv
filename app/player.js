@@ -20,7 +20,7 @@
   function Player(host, events) {
     this.host = host; this.events = events; this.player = null; this.epoch = 0;
     this.playing = false; this.ready = false; this.slot = null;
-    this.volume = 100; this.muted = false;
+    this.volume = 100; this.muted = false; this.captionsEnabled = false;
     this.autoplayPending = false; this.autoplayTimer = null;
     this.autoplayRetried = false; this.autoplayFailed = false; this.userPaused = false;
   }
@@ -56,6 +56,9 @@
             self.ready = true;
             self.player.setVolume(self.volume);
             if (self.muted) self.player.mute(); else self.player.unMute();
+            // Reposiciona pelo relógio da grade após o player estar pronto.
+            self.player.seekTo(Math.max(0, (Date.now() - slot.start) / 1000), true);
+            self.applyCaptions();
             /* Mantém os controles e anúncios oficiais do YouTube acessíveis. */
             var frame = self.player.getIframe();
             frame.title = slot.episode.title + ' — YouTube'; frame.tabIndex = -1;
@@ -90,6 +93,9 @@
             else if (event.data === YT.PlayerState.BUFFERING) self.events.state('buffering');
             else if (event.data === YT.PlayerState.ENDED) self.events.ended();
           },
+          onApiChange: function () {
+            if (epoch === self.epoch) self.applyCaptions();
+          },
           onError: function (event) {
             if (epoch !== self.epoch) return;
             self.playing = false;
@@ -118,6 +124,17 @@
   Player.prototype.setMuted = function (value) {
     this.muted = Boolean(value);
     if (this.ready) { if (this.muted) this.player.mute(); else this.player.unMute(); }
+  };
+  Player.prototype.setCaptionsEnabled = function (value) {
+    this.captionsEnabled = Boolean(value);
+    this.applyCaptions();
+  };
+  Player.prototype.applyCaptions = function () {
+    if (!this.ready || !this.player || typeof this.player.getOptions !== 'function') return;
+    try {
+      if (this.player.getOptions().indexOf('captions') < 0) return;
+      this.player.setOption('captions', 'track', this.captionsEnabled ? {} : null);
+    } catch (e) {}
   };
   Player.prototype.audio = function () {
     if (this.ready) {

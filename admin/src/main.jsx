@@ -57,6 +57,7 @@ function App() {
   const [resolving, setResolving] = useState(false);
   const [saving, setSaving] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
+  const [aiLanguage, setAiLanguage] = useState('any');
   const [generationId, setGenerationId] = useState('');
   const [generation, setGeneration] = useState(null);
   const [startingGeneration, setStartingGeneration] = useState(false);
@@ -255,7 +256,7 @@ function App() {
     const idempotencyKey = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setStartingGeneration(true); setError(''); setGeneration(null); setPlaylist([]); loadedGenerationRef.current = '';
     try {
-      const result = await api('/api/admin/ai/generations', { method:'POST', body:JSON.stringify({ channelId:selectedChannel, date, prompt:aiPrompt, idempotencyKey }) });
+      const result = await api('/api/admin/ai/generations', { method:'POST', body:JSON.stringify({ channelId:selectedChannel, date, prompt:aiPrompt, languageCode:aiLanguage, idempotencyKey }) });
       const id = result.generation.id;
       localStorage.setItem(generationStorageKey(selectedChannel, date), id);
       setGenerationId(id); setGeneration(result.generation);
@@ -295,7 +296,7 @@ function App() {
               composer={composer} setComposer={setComposer} urlText={urlText} setUrlText={setUrlText}
               playlist={playlist} resolving={resolving} saving={saving} urlErrors={urlErrors}
               resolveUrls={resolveUrls} moveEntry={moveEntry} removeEntry={removeEntry} saveSchedule={saveSchedule}
-              aiPrompt={aiPrompt} setAiPrompt={setAiPrompt} generation={generation} startingGeneration={startingGeneration} startGeneration={startGeneration}
+              aiPrompt={aiPrompt} setAiPrompt={setAiPrompt} aiLanguage={aiLanguage} setAiLanguage={setAiLanguage} generation={generation} startingGeneration={startingGeneration} startGeneration={startGeneration}
               canCreate={!exactSavedSchedule}
             />
           ) : (
@@ -336,7 +337,7 @@ function Login({ error, onSubmit }) {
 function ProgramPage(props) {
   const { channels, channel, selectedChannel, setSelectedChannel, date, setDate, schedule, loadingSchedule, reload,
     composer, setComposer, urlText, setUrlText, playlist, resolving, saving, urlErrors, resolveUrls, moveEntry,
-    removeEntry, saveSchedule, canCreate, aiPrompt, setAiPrompt, generation, startingGeneration, startGeneration } = props;
+    removeEntry, saveSchedule, canCreate, aiPrompt, setAiPrompt, aiLanguage, setAiLanguage, generation, startingGeneration, startGeneration } = props;
   const projection = useMemo(() => projectPlaylist(playlist), [playlist]);
 
   return (
@@ -371,8 +372,9 @@ function ProgramPage(props) {
 
               <section className="ai-generation-panel">
                 <label htmlFor="ai-prompt">Buscar vídeos no YouTube <span>{aiPrompt.length}/4000</span></label>
-                <textarea id="ai-prompt" rows="3" maxLength="4000" value={aiPrompt} onChange={event => setAiPrompt(event.target.value)} placeholder="Ex.: Inglês B1, listening e conversação, vídeos entre 30 minutos e 3 horas." disabled={startingGeneration || ['queued','running'].includes(generation?.status)} />
-                <div className="ai-generation-actions"><button className="secondary-button" onClick={startGeneration} disabled={startingGeneration || ['queued','running'].includes(generation?.status) || !aiPrompt.trim()}>{startingGeneration || ['queued','running'].includes(generation?.status) ? <><span className="button-spinner" />Buscando vídeos</> : 'Buscar vídeos'}</button><span>O YouTube busca pelo texto; o servidor confere os metadados e monta 24 horas. Nada é salvo até você revisar e clicar em Salvar.</span></div>
+                <textarea id="ai-prompt" rows="3" maxLength="4000" value={aiPrompt} onChange={event => setAiPrompt(event.target.value)} placeholder="Ex.: Inglês B1, listening e conversação, vídeos entre 10 minutos e 3 horas." disabled={startingGeneration || ['queued','running'].includes(generation?.status)} />
+                <div className="ai-language-field"><label htmlFor="ai-language">Idioma do vídeo</label><select id="ai-language" value={aiLanguage} onChange={event => setAiLanguage(event.target.value)} disabled={startingGeneration || ['queued','running'].includes(generation?.status)}><option value="any">Qualquer idioma</option><option value="pt">Português</option><option value="en">Inglês</option><option value="es">Espanhol</option><option value="fr">Francês</option><option value="de">Alemão</option><option value="it">Italiano</option><option value="ja">Japonês</option><option value="ko">Coreano</option><option value="zh">Chinês</option></select><small>Com idioma escolhido, vídeos sem metadado de áudio correspondente são descartados.</small></div>
+                <div className="ai-generation-actions"><button className="secondary-button" onClick={startGeneration} disabled={startingGeneration || ['queued','running'].includes(generation?.status) || !aiPrompt.trim()}>{startingGeneration || ['queued','running'].includes(generation?.status) ? <><span className="button-spinner" />Buscando vídeos</> : 'Buscar vídeos'}</button><span>Aplicamos 10 min a 3 h, vídeos públicos e incorporáveis. O YouTube não expõe um filtro confiável de conteúdo exclusivo para membros. Nada é salvo até você revisar.</span></div>
                 {generation?.status === 'queued' || generation?.status === 'running' ? <p className="ai-status" role="status">{generation.status === 'queued' ? 'Na fila' : `Processando · ${stageLabel(generation.stage)}`}</p> : null}
                 {['failed','interrupted'].includes(generation?.status) && <p className="ai-status ai-error" role="alert">{generation.errorMessage || 'A geração foi interrompida.'} Você pode iniciar outra tentativa.</p>}
                 {generation?.status === 'ready' && <div className="ai-result-summary"><strong>Lista pronta · {generation.result?.summary?.selectedCount || playlist.length} vídeos</strong><span>YouTube Data API: {generation.usage?.youtube?.searchRequests || 0} páginas de busca · {generation.usage?.youtube?.videoListRequests || 0} consultas de metadados · {generation.usage?.youtube?.candidatesApproved || 0} vídeos aprovados</span>{generation.constraints?.minDurationSeconds || generation.constraints?.maxDurationSeconds ? <small>Faixa aplicada: {generation.constraints.minDurationSeconds ? formatDuration(generation.constraints.minDurationSeconds) : 'sem mínimo'} a {generation.constraints.maxDurationSeconds ? formatDuration(generation.constraints.maxDurationSeconds) : 'sem máximo'}</small> : null}{(generation.result?.warnings || []).map((warning, index) => <small key={index}>{warning}</small>)}</div>}

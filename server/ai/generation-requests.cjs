@@ -20,6 +20,10 @@ function validateGenerationRequest(db, input, config, { checkConfiguration = tru
   if (typeof input.prompt !== 'string' || !input.prompt.trim()) {
     throw new GenerationError(400, 'EMPTY_PROMPT', 'Descreva o conteúdo desejado no prompt.');
   }
+  const languageCode = input.languageCode === undefined || input.languageCode === 'any' ? null : input.languageCode;
+  if (languageCode !== null && (typeof languageCode !== 'string' || !/^[a-z]{2}(?:-[A-Za-z0-9]{2,8})?$/.test(languageCode))) {
+    throw new GenerationError(400, 'INVALID_LANGUAGE', 'Selecione um idioma válido para a busca.');
+  }
   if (Array.from(input.prompt).length > MAX_PROMPT_CHARACTERS) {
     throw new GenerationError(400, 'PROMPT_TOO_LONG', `O prompt deve ter no máximo ${MAX_PROMPT_CHARACTERS} caracteres.`);
   }
@@ -42,7 +46,7 @@ function validateGenerationRequest(db, input, config, { checkConfiguration = tru
     const schedule = db.prepare('SELECT id FROM schedules WHERE channel_id = ? AND date = ?').get(channelId, date);
     if (schedule) throw new GenerationError(409, 'SCHEDULE_ALREADY_EXISTS', 'Já existe uma programação salva para esse canal e essa data.');
   }
-  return { channelId, date, prompt: input.prompt, idempotencyKey };
+  return { channelId, date, prompt: input.prompt, ...(languageCode ? { languageCode } : {}), idempotencyKey };
 }
 
 module.exports = { validateGenerationRequest, MAX_PROMPT_CHARACTERS, MAX_IDEMPOTENCY_KEY_CHARACTERS };
