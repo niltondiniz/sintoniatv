@@ -40,7 +40,7 @@ test('migração aditiva preserva canais e grades de um banco da etapa 1', () =>
       PRAGMA user_version = 2;`);
     db.close();
     db = createDatabase({ filename });
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
     assert.equal(db.prepare('SELECT name FROM channels WHERE id = ?').get('channel-a').name, 'Canal A');
     assert.equal(db.prepare('SELECT id FROM schedules WHERE id = ?').get('legacy-schedule').id, 'legacy-schedule');
     assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ai_generations'").get().name, 'ai_generations');

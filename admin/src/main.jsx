@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import '../../app/icons.js';
 import './styles.css';
 
-const MIN_SECONDS = 85800;
+const MIN_SECONDS = 1;
 const MAX_SECONDS = 87000;
 const DAY_SECONDS = 86400;
 
@@ -406,7 +406,7 @@ function ProgramPage(props) {
               <div className={`duration-summary ${projection.valid ? 'summary-valid' : 'summary-invalid'}`}>
                 <div className="total-block"><span>DURAÇÃO DA LISTA-BASE</span><strong>{formatDuration(projection.total)}</strong></div>
                 <div className="difference-block"><span>DIFERENÇA PARA 24 H</span><strong>{projection.difference === 0 ? '±' : projection.difference > 0 ? '−' : '+'}{formatDuration(Math.abs(projection.difference))}</strong></div>
-                <div className="summary-status"><span className="status-check">{projection.valid ? '✓' : '!'}</span><span>{projection.valid ? 'Dentro da tolerância' : `Permitido: ${formatDuration(MIN_SECONDS)} a ${formatDuration(MAX_SECONDS)}`}</span></div>
+                <div className="summary-status"><span className="status-check">{projection.valid ? '✓' : '!'}</span><span>{projection.valid ? (projection.total < DAY_SECONDS ? 'Repetição automática até 24 h' : 'Pronta para salvar') : `Permitido: até ${formatDuration(MAX_SECONDS)}`}</span></div>
               </div>
               <div className="fill-note"><span>i</span><p>{projection.fillMessage}</p></div>
               <div className="composer-footer"><span>{projection.valid ? 'A grade será normalizada para 24 horas antes de salvar.' : 'Ajuste a duração da lista para liberar o salvamento.'}</span><button className="primary-button save-button" onClick={saveSchedule} disabled={!projection.valid || !playlist.length || resolving || saving}>{saving ? <><span className="button-spinner" />Salvando</> : <>Salvar programação <span>→</span></>}</button></div>
@@ -468,10 +468,10 @@ function projectPlaylist(playlist) {
   const valid = total >= MIN_SECONDS && total <= MAX_SECONDS;
   let fillMessage = 'Adicione vídeos para ver como a lista será ajustada ao dia.';
   if (playlist.length && total < DAY_SECONDS) {
-    const last = playlist.at(-1);
     const gap = DAY_SECONDS - total;
-    const repeats = Math.ceil(gap / last.durationSeconds);
-    fillMessage = `Faltam ${formatDuration(gap)}. ${last.title || 'O último vídeo'} será repetido ${repeats === 1 ? 'mais uma vez' : `${repeats} vezes`}; a última repetição termina exatamente às 00:00.`;
+    const fullLoops = Math.floor(gap / total);
+    const tail = gap % total;
+    fillMessage = `Faltam ${formatDuration(gap)}. A lista inteira será repetida na mesma ordem${fullLoops ? ` por mais ${fullLoops} ${fullLoops === 1 ? 'vez' : 'vezes'}` : ''}${tail ? `${fullLoops ? ' e' : ''} até completar o restante` : ''}; a última exibição termina às 00:00.`;
   } else if (playlist.length && total === DAY_SECONDS) {
     fillMessage = 'A lista já ocupa exatamente 24 horas e termina às 00:00.';
   } else if (playlist.length && total > DAY_SECONDS) {

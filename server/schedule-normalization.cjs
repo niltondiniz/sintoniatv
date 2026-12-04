@@ -1,6 +1,6 @@
 'use strict';
 
-const MIN_BASE_DURATION_SECONDS = 85800;
+const MIN_BASE_DURATION_SECONDS = 1;
 const MAX_BASE_DURATION_SECONDS = 87000;
 const DAY_SECONDS = 86400;
 
@@ -21,18 +21,13 @@ function normalizeSchedule(videos) {
 
   const items = [];
   let cursor = 0;
-  for (let index = 0; index < videos.length && cursor < DAY_SECONDS; index += 1) {
-    const video = videos[index];
-    const endSecond = Math.min(cursor + video.durationSeconds, DAY_SECONDS);
-    items.push(toItem(video, items.length, cursor, endSecond, false));
-    cursor = endSecond;
-  }
-
-  const lastVideo = videos[videos.length - 1];
   while (cursor < DAY_SECONDS) {
-    const endSecond = Math.min(cursor + lastVideo.durationSeconds, DAY_SECONDS);
-    items.push(toItem(lastVideo, items.length, cursor, endSecond, true));
-    cursor = endSecond;
+    for (const video of videos) {
+      if (cursor >= DAY_SECONDS) break;
+      const endSecond = Math.min(cursor + video.durationSeconds, DAY_SECONDS);
+      items.push(toItem(video, items.length, cursor, endSecond, cursor >= baseDurationSeconds));
+      cursor = endSecond;
+    }
   }
 
   return { baseDurationSeconds, items };

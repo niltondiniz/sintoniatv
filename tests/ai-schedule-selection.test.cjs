@@ -15,7 +15,7 @@ function candidates(durations, channels = []) {
   }));
 }
 
-test('seleciona uma lista-base de 85.800 segundos e normaliza com repetição técnica', () => {
+test('seleciona uma lista-base de 85.800 segundos e normaliza com repetição', () => {
   const result = selectSchedule(candidates([42900,42900]));
   assert.equal(result.baseDurationSeconds,85800);
   assert.equal(result.totalDurationSeconds,DAY_SECONDS);
@@ -51,8 +51,16 @@ test('escolhe combinação de maior relevância da busca dentro da tolerância',
   assert.deepEqual(result.videos.map(video=>video.videoId),[list[0].videoId,list[1].videoId]);
 });
 
-test('retorna erro claro com candidatos insuficientes ou incompatíveis com a duração pedida', () => {
-  assert.throws(()=>selectSchedule(candidates([85799])), error=>error.code==='INSUFFICIENT_CANDIDATES');
+test('aceita candidatos que somam menos de 24 horas e repete a lista em ordem', () => {
+  const result = selectSchedule(candidates([600, 600]));
+  assert.equal(result.baseDurationSeconds, 1200);
+  assert.equal(result.items.length, 144);
+  assert.deepEqual(result.items.slice(0, 4).map(item => item.videoId), [result.videos[0].videoId, result.videos[1].videoId, result.videos[0].videoId, result.videos[1].videoId]);
+  assert.match(result.warnings[0], /lista de vídeos será repetida/);
+});
+
+test('retorna erro claro com candidatos ausentes ou incompatíveis com a duração pedida', () => {
+  assert.throws(()=>selectSchedule([]), error=>error.code==='INSUFFICIENT_CANDIDATES');
   assert.throws(()=>selectSchedule(candidates([87001])), error=>error.code==='INSUFFICIENT_CANDIDATES');
   assert.throws(()=>selectSchedule(candidates([86400]),{constraints:{minDurationSeconds:86401}}), error=>error.code==='NO_ELIGIBLE_CANDIDATES');
 });

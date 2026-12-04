@@ -180,6 +180,25 @@ test('salva grades verificadas, ignora durações do cliente e consulta fallback
   now += 1000;
 });
 
+test('salva lista curta e entrega a grade repetida ao player', async t => {
+  const provider = createMetadataFixture({ [A]: 600, [B]: 600 });
+  const { base, db } = await startServer(t, { fetcher: provider.fetcher });
+  const cookie = await adminCookie(base);
+  const channelId = await createChannel(base, cookie);
+  const response = await postSchedule(base, cookie, channelId, { date: '2026-12-04', videoIds: [A, B] });
+  assert.equal(response.status, 201);
+  const saved = (await response.json()).schedule;
+  assert.equal(saved.baseDurationSeconds, 1200);
+  assert.equal(saved.items.length, 144);
+  assert.deepEqual(saved.items.slice(0, 4).map(item => [item.videoId, item.isRepeat]), [
+    [A, false], [B, false], [A, true], [B, true]
+  ]);
+  assert.equal(db.prepare('SELECT count(*) AS count FROM schedule_items WHERE schedule_id = ?').get(saved.id).count, 144);
+  const effective = await (await fetch(`${base}/api/channels/${channelId}/schedule?date=2026-12-04`)).json();
+  assert.equal(effective.items.length, 144);
+  assert.equal(effective.items.at(-1).endSecond, 86400);
+});
+
 test('data, canal e lista são validados antes de persistir', async t => {
   const provider = createMetadataFixture();
   const { base, db } = await startServer(t, { fetcher: provider.fetcher });
