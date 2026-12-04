@@ -23,9 +23,13 @@ const SESSION_COOKIE = 'sintonia_session';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 const DEFAULT_CHANNEL_COLOR = '#3464f4';
+const DEFAULT_PORT = 3000;
 
 function createServer(options = {}) {
-  const aiConfig = options.aiConfig || createAIConfig(options.env || process.env);
+  const env = options.env || process.env;
+  const aiConfig = options.aiConfig || createAIConfig(env);
+  const codespacesOrigin = getCodespacesOrigin(env);
+  const acceptsJson = request => hasJsonContentType(request) && hasCompatibleOrigin(request, codespacesOrigin);
   const youtubeApiKey = options.key ?? aiConfig.youtubeApiKey;
   const metadata = createMetadataService({
     key: youtubeApiKey,
@@ -69,7 +73,7 @@ function createServer(options = {}) {
       }
       const blockReport = pathname.match(/^\/api\/videos\/([A-Za-z0-9_-]{11})\/embed-block$/);
       if (blockReport && request.method === 'POST') {
-        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+        if (!acceptsJson(request)) {
           sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
           return;
         }
@@ -97,7 +101,7 @@ function createServer(options = {}) {
       }
 
       if (pathname === '/api/admin/login' && request.method === 'POST') {
-        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+        if (!acceptsJson(request)) {
           sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
           return;
         }
@@ -122,7 +126,7 @@ function createServer(options = {}) {
       }
 
       if (pathname === '/api/admin/logout' && request.method === 'POST') {
-        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+        if (!acceptsJson(request)) {
           sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
           return;
         }
@@ -160,7 +164,7 @@ function createServer(options = {}) {
       if (pathname === '/api/admin/channels' && request.method === 'POST') {
         const session = getSession(request, sessions, now());
         if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
-        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+        if (!acceptsJson(request)) {
           sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
           return;
         }
@@ -200,7 +204,7 @@ function createServer(options = {}) {
       if (adminSchedule && request.method === 'POST') {
         const session = getSession(request, sessions, now());
         if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
-        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+        if (!acceptsJson(request)) {
           sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
           return;
         }
@@ -222,7 +226,7 @@ function createServer(options = {}) {
       if (pathname === '/api/admin/ai/generations' && request.method === 'POST') {
         const session = getSession(request, sessions, now());
         if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
-        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+        if (!acceptsJson(request)) {
           sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
           return;
         }
@@ -259,7 +263,7 @@ function createServer(options = {}) {
       if (pathname === '/api/admin/videos/resolve' && request.method === 'POST') {
         const session = getSession(request, sessions, now());
         if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
-        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+        if (!acceptsJson(request)) {
           sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
           return;
         }
@@ -362,15 +366,20 @@ function hasJsonContentType(request) {
   return /^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '');
 }
 
-function hasCompatibleOrigin(request) {
-  const origin = request.headers.origin;
-  const host = request.headers.host;
+function getCodespacesOrigin(env) {
+  const { CODESPACES, CODESPACE_NAME, GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN } = env;
+  const port = Number(env.TV_PORT || DEFAULT_PORT);
+  if (CODESPACES !== 'true' || !CODESPACE_NAME || !GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN ||
+      !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  // The browser sees HTTPS. The tunnel can connect to Node over HTTP.
+  return `https://${CODESPACE_NAME}-${port}.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}`;
+}
+
+function hasCompatibleOrigin(request, codespacesOrigin) {
+  const { origin, host } = request.headers;
   if (!origin || !host) return false;
-  try {
-    const parsed = new URL(origin);
-    const protocol = request.socket.encrypted ? 'https:' : 'http:';
-    return parsed.origin === `${protocol}//${host}`;
-  } catch { return false; }
+  const protocol = request.socket.encrypted ? 'https:' : 'http:';
+  return origin === `${protocol}//${host}` || origin === codespacesOrigin;
 }
 
 function readJson(request) {
@@ -459,7 +468,7 @@ function withoutBlockedVideos(generation, isBlocked) {
 
 if (require.main === module) {
   try { process.loadEnvFile(path.resolve(__dirname, '../.env')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const port = Number(process.env.TV_PORT || 3000);
+  const port = Number(process.env.TV_PORT || DEFAULT_PORT);
   const server = createServer({ databasePath: process.env.SINTONIA_DATABASE_PATH || DEFAULT_DATABASE_PATH });
   server.on('error', error => { console.error('Não foi possível iniciar o servidor: ' + error.message); process.exitCode = 1; });
   server.listen(port, '0.0.0.0', () => {
