@@ -109,6 +109,34 @@ test('login e escrita aceitam a origem HTTPS da porta do Codespaces via HTTP', a
     assert.equal(rejected.statusCode, 403);
   }
 
+  const markedHeaders = { Origin: '', Referer: '', Host: 'localhost:4000', 'X-Sintonia-Request': '1' };
+  const markedLogin = await tunneledPost(loginUrl, credentials, markedHeaders);
+  assert.equal(markedLogin.statusCode, 200);
+  const markedCookie = markedLogin.headers['set-cookie'][0].split(';', 1)[0];
+  const channelsUrl = base + '/api/admin/channels';
+  assert.equal((await tunneledPost(channelsUrl, { number: 3, name: 'Sem sessão' }, markedHeaders)).statusCode, 401);
+  assert.equal((await tunneledPost(channelsUrl,
+    { number: 3, name: 'Sem cabeçalhos de origem' }, { ...markedHeaders, Cookie: markedCookie })).statusCode, 201);
+
+  for (const overrides of [
+    { 'X-Sintonia-Request': '' },
+    { 'Sec-Fetch-Site': 'cross-site' },
+    { 'Content-Type': 'text/plain' }
+  ]) {
+    const rejected = await tunneledPost(loginUrl, credentials, { ...markedHeaders, ...overrides });
+    assert.equal(rejected.statusCode, 403);
+  }
+  const preflight = await fetch(loginUrl, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'https://other-space-4000.app.github.dev',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type,x-sintonia-request'
+    }
+  });
+  assert.equal(preflight.status, 404);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), null);
+
   for (const foreignOrigin of ['https://sintonia-preview-3000.app.github.dev', 'https://other-space-4000.app.github.dev']) {
     const rejected = await fetch(loginUrl, jsonOptions(foreignOrigin, credentials, {
       'X-Forwarded-Host': new URL(foreignOrigin).host,

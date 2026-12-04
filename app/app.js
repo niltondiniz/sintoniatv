@@ -86,7 +86,7 @@
     var timeout = setTimeout(function () { controller.abort(); }, 10000);
     fetch('/api/videos/' + encodeURIComponent(slot.episode.videoId) + '/embed-block', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Sintonia-Request': '1' },
       body: JSON.stringify({ code: code }),
       signal: controller.signal
     }).then(function (response) {
