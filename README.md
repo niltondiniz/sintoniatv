@@ -47,9 +47,11 @@ Abra `http://localhost:3000/admin/` no navegador e entre com o login local de de
 
 A geração é iniciada manualmente na tela de criação de programação e usa somente a YouTube Data API. Configure `YOUTUBE_API_KEY` no `.env` e reinicie o servidor; nenhuma chave ou chamada OpenAI é necessária.
 
-O texto do prompt vira a consulta `q` do YouTube. A busca é paginada até `AI_MAX_SEARCH_REQUESTS` (8) e `AI_MAX_CANDIDATES` (400). `AI_JOB_TIMEOUT_SECONDS` (180) limita a execução total. A API retorna candidatos; o servidor consulta duração real, incorporação e disponibilidade no Brasil, filtra limites explícitos de duração reconhecidos no prompt e usa seleção determinística em Node para montar a lista-base de 23h50 a 24h10. O normalizador existente fecha a grade em exatamente 24 horas. Cada item da prévia inclui link, título, autor, duração e metadados usados para montar a grade. O prompt aceita até 4.000 caracteres. Uma geração executa por vez; não há execução agendada.
+O texto do prompt vira a consulta `q` do YouTube. A busca é paginada até `AI_MAX_SEARCH_REQUESTS` (8) e `AI_MAX_CANDIDATES` (400). `AI_JOB_TIMEOUT_SECONDS` (180) limita a execução total. O servidor confere os metadados antes de aceitar cada vídeo e usa seleção determinística em Node para montar uma lista-base de 23h50 a 24h10. O normalizador fecha a grade em exatamente 24 horas. Cada item da prévia inclui link, título, autor e duração. Uma geração executa por vez; não há execução agendada.
 
-O YouTube usa termos do prompt, região, incorporação e faixas amplas de duração; a duração exata é conferida pelos metadados. O nível do idioma, o áudio e a ausência de um tema não podem ser comprovados por essa API. A seleção prioriza a ordem de relevância retornada pelo YouTube e usa variedade de canais quando possível. A prévia precisa ser revisada antes de salvar.
+A busca aceita vídeos entre 10 minutos e 3 horas; se o prompt pedir uma faixa mais estreita, ela é aplicada dentro desses limites. Só entram vídeos públicos e marcados pelo YouTube como incorporáveis, além da disponibilidade no Brasil. A duração é conferida pelos metadados, não apenas pela faixa aproximada usada na pesquisa. O seletor **Idioma do vídeo** permite escolher português, inglês, espanhol, francês, alemão, italiano, japonês, coreano ou chinês. Com um idioma escolhido, a busca exige o metadado `defaultAudioLanguage` correspondente; vídeos sem essa informação são descartados. A busca por idioma e o metadado não analisam o conteúdo integral do vídeo.
+
+A YouTube Data API não expõe um campo confiável para identificar conteúdo exclusivo para membros. Por isso, o filtro público/incorporável não garante que todos esses vídeos sejam excluídos. A marca de vídeo incorporável também não garante reprodução em todos os casos: políticas da plataforma e reclamações de terceiros ainda podem bloquear o iframe. A prévia precisa ser revisada antes de salvar.
 
 Para validar uma integração real, use um canal e uma data sem programação salva, informe um prompt, aguarde a prévia, revise/remova/reordene os vídeos e salve. Consulte a grade salva novamente e reinicie `npm start`; após entrar outra vez no painel, confirme que a programação continua disponível. A busca usa cota da YouTube Data API. Os testes automatizados usam respostas simuladas e não fazem chamadas reais.
 
@@ -79,6 +81,20 @@ npx ares-launch --device minha-tv com.sintonia.tv
 
 No cadastro do dispositivo, use o IP da TV, porta `9922`, usuário `prisoner` e nome `minha-tv`. A passphrase para obter a chave é exibida pelo Developer Mode; digite-a somente no seu terminal. O modo de desenvolvimento da LG tem uma sessão com prazo; os apps de teste são removidos se esse modo for desativado.
 
+Sem `--url`, o launcher da TV guarda o último endereço informado. Ao abrir, verifica `/api/health` e vai direto à programação se o servidor responder; se estiver indisponível, permite corrigir o endereço. Com `--url`, o pacote abre o endereço fixo configurado no build.
+
+### Atualizar o ícone do app instalado
+
+Os ícones usados pelo pacote webOS são `assets/icon.png` e `assets/large-icon.png`. Atualize esses arquivos no projeto, gere um novo pacote e instale-o na TV:
+
+```sh
+npm run build
+npm run package:tv
+npx ares-install --device minha-tv dist/com.sintonia.tv_0.6.0_all.ipk
+```
+
+Troque `minha-tv` pelo nome cadastrado no `ares-setup-device`. O build copia os dois arquivos de `assets/` para o pacote. Se a TV continuar exibindo o ícone anterior, feche e abra o app; o launcher pode manter a imagem em cache por algum tempo.
+
 Para eliminar a tela de configuração do servidor e abrir um endereço fixo diretamente:
 
 ```sh
@@ -100,7 +116,15 @@ Substitua o endereço pelo IP real informado por `npm start`. Para voltar ao pac
 | Setas na grade | Move o foco entre controles e canais |
 | OK | Aciona o controle focado |
 | CH+ / CH− | Troca canal, inclusive em só vídeo |
+| Botão `123` no painel | Abre teclado numérico na tela para sintonizar pelo número do canal |
+| Dígitos enviados pelo controle/teclado | Sintoniza o canal correspondente após uma breve pausa; Enter confirma imediatamente |
 | F no teclado de teste | Alterna grade e só vídeo |
+| Azul | Alterna grade e só vídeo |
+| Amarelo | Marca/desmarca o canal atual como favorito |
+| Vermelho | Volta ao ponto ao vivo |
+| Verde / Info / I | Abre as informações do vídeo |
+| Botão CC na tela / C no teclado conectado | Ativa/desativa legendas do YouTube |
+| Info ao sintonizar | Mostra temporariamente número e nome do canal no canto inferior esquerdo do vídeo |
 | Movimento do Magic Remote | Reinicia a inatividade na grade; não sai sozinho de só vídeo |
 | Configurações | Tema claro/escuro, fontes Pequena/Padrão/Grande/Extra grande e tempo de inatividade |
 | Ícone de informações / Info / I | Abre título, canal do YouTube, descrição, data, visualizações e duração |
@@ -108,9 +132,9 @@ Substitua o endereço pelo IP real informado por `npm start`. Para voltar ao pac
 | Barra de volume | Setas esquerda/direita ajustam de 5 em 5; OK alterna mute; cima/baixo muda o foco |
 | Ícone de lua/sol no topo | Alterna tema claro/escuro |
 
-A tecla dedicada do controle para entrar em só vídeo permanece **sem definição**, em `fullscreenKeyCodes: []` no arquivo `app/config.js`. Voltar usa o código `461`. A opção `disableBackHistoryAPI` do pacote permite o tratamento pelo app.
+Os códigos das teclas coloridas do Magic Remote são tratados pelo app. O controle pode não enviar números para aplicativos webOS; por isso há um teclado numérico na tela acessível pelo botão `123`. Dígitos são aceitos quando o aparelho ou um teclado conectado os envia. A tecla AD/SAP pode ser interceptada pela TV; use o botão CC na tela ou a tecla C de um teclado conectado.
 
-A pausa, o carregamento, a perda de conexão, o app oculto e os diálogos impedem a entrada automática em só vídeo. Canal, categoria, favoritos, filtro de favoritos, tema, tamanho da fonte, nível de volume, último volume audível e tempo escolhido são salvos no localStorage do navegador, quando disponível. O mute vale durante a sessão; a cada abertura, o app prioriza som ligado, conforme o comportamento solicitado. As escolhas são aplicadas automaticamente ao recarregar a página ou reabrir o navegador. O armazenamento vale para o mesmo endereço (protocolo, IP/domínio e porta); usar outro endereço, navegação privada ou limpar os dados do site pode separar ou remover essas preferências. Ao ocultar o app, a reprodução é pausada.
+A pausa, o carregamento, a perda de conexão, o app oculto e os diálogos impedem a entrada automática em só vídeo. Canal, categoria, favoritos, filtro de favoritos, tema, tamanho da fonte, legendas, nível de volume, último volume audível e tempo escolhido são salvos no localStorage do navegador, quando disponível. O mute vale durante a sessão; a cada abertura, o app prioriza som ligado. As escolhas são aplicadas automaticamente ao reabrir o app no mesmo endereço (protocolo, IP/domínio e porta); navegação privada ou limpar os dados do site pode remover essas preferências. Ao ocultar o app, a reprodução é pausada.
 
 ## Canais e programação
 
