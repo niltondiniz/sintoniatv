@@ -6,6 +6,8 @@ Segue o conteúdo para salvar como **`PLANO_BACKEND_ETAPA_2_IA.md`** na raiz do 
 
 Implementar a geração de grades diárias por prompt no back office existente. Reaproveitar autenticação, canais, metadados, montagem manual, persistência, normalização e reprodução implementados na etapa 1.
 
+> **Decisão atualizada:** a geração usa a YouTube Data API diretamente, sem chamadas à OpenAI. O texto do prompt vira uma consulta `q`; o Node filtra os metadados retornados e monta a grade de 24 horas. As seções abaixo que descrevem interpretação ou avaliação OpenAI são o desenho original e estão substituídas por essa implementação. A busca do YouTube não garante interpretação semântica perfeita do prompt.
+
 Executar **um bloco por vez**, atualizando o checklist ao concluir. Não iniciar o bloco seguinte no mesmo turno.
 
 ## 1. Decisões e escopo
@@ -473,19 +475,21 @@ A interface deve distinguir consumo de tokens da OpenAI e consultas ao YouTube.
 
 ## 12. Checklist de progresso
 
-- [ ] Inspeção da implementação aprovada concluída.
-- [ ] Bloco 1 — estrutura, configuração e persistência.
-- [ ] Bloco 2 — busca e validação YouTube.
-- [ ] Bloco 3 — interpretação e avaliação OpenAI.
-- [ ] Bloco 4 — seleção e montagem.
-- [ ] Bloco 5 — executor, API e painel.
-- [ ] Bloco 6 — integração real e entrega.
-- [ ] Testes automatizados sem consumo real das APIs.
-- [ ] Geração real validada.
-- [ ] Programação salva e recuperada após reinício.
-- [ ] Fluxo manual preservado.
+- [x] Inspeção da implementação aprovada concluída.
+- [x] Bloco 1 — estrutura, configuração e persistência.
+- [x] Bloco 2 — busca e validação YouTube.
+- [x] Bloco 3 — interpretação e avaliação OpenAI.
+- [x] Bloco 4 — seleção e montagem.
+- [x] Bloco 5 — executor, API e painel.
+- [x] Bloco 6 — integração real e entrega.
+- [x] Testes automatizados sem consumo real das APIs.
+- [x] Geração real validada pela API do YouTube.
+- [x] Programação salva e recuperada após reinício.
+- [x] Fluxo manual preservado.
 - [ ] Reprodução validada pelo usuário na LG.
-- [ ] Documentação e configuração atualizadas.
+- [x] Documentação e configuração atualizadas.
+
+**Bloco 6 — validação deste turno:** geração direta pelo YouTube concluída para o canal English B1 em 2026-12-04. A consulta fez 5 buscas paginadas e 4 lotes de metadados; encontrou 192 vídeos, aprovou 115 e montou 39 vídeos únicos com URL, duração, título e autor. O tempo-base foi 86.996 segundos e a grade foi normalizada para 86.400 segundos. A execução não fez chamadas nem consumiu tokens da OpenAI. A prévia foi revisada e salva; a API e o banco SQLite confirmaram 39 itens após reiniciar o servidor. A verificação de salvamento foi otimizada para consultar os metadados em lote (até 50 IDs), evitando uma chamada por vídeo. `npm test` passou (58 testes); a validação física na LG continua pendente do usuário.
 
 ## 13. Instrução de execução para o Luna
 

@@ -43,6 +43,18 @@ npm start
 
 Abra `http://localhost:3000/admin/` no navegador e entre com o login local de desenvolvimento `admin` / `admin`. O endereço da TV continua em `/`. Para criar canais e montar grades, o servidor precisa consultar os metadados do YouTube. Copie `.env.example` para `.env` e preencha `YOUTUBE_API_KEY`; a chave fica no servidor e não é enviada ao navegador.
 
+### Busca de programação no YouTube
+
+A geração é iniciada manualmente na tela de criação de programação e usa somente a YouTube Data API. Configure `YOUTUBE_API_KEY` no `.env` e reinicie o servidor; nenhuma chave ou chamada OpenAI é necessária.
+
+O texto do prompt vira a consulta `q` do YouTube. A busca é paginada até `AI_MAX_SEARCH_REQUESTS` (8) e `AI_MAX_CANDIDATES` (400). `AI_JOB_TIMEOUT_SECONDS` (180) limita a execução total. A API retorna candidatos; o servidor consulta duração real, incorporação e disponibilidade no Brasil, filtra limites explícitos de duração reconhecidos no prompt e usa seleção determinística em Node para montar a lista-base de 23h50 a 24h10. O normalizador existente fecha a grade em exatamente 24 horas. Cada item da prévia inclui link, título, autor, duração e metadados usados para montar a grade. O prompt aceita até 4.000 caracteres. Uma geração executa por vez; não há execução agendada.
+
+O YouTube usa termos do prompt, região, incorporação e faixas amplas de duração; a duração exata é conferida pelos metadados. O nível do idioma, o áudio e a ausência de um tema não podem ser comprovados por essa API. A seleção prioriza a ordem de relevância retornada pelo YouTube e usa variedade de canais quando possível. A prévia precisa ser revisada antes de salvar.
+
+Para validar uma integração real, use um canal e uma data sem programação salva, informe um prompt, aguarde a prévia, revise/remova/reordene os vídeos e salve. Consulte a grade salva novamente e reinicie `npm start`; após entrar outra vez no painel, confirme que a programação continua disponível. A busca usa cota da YouTube Data API. Os testes automatizados usam respostas simuladas e não fazem chamadas reais.
+
+O `.env` e o banco local em `data/` são ignorados pelo Git e não fazem parte dos pacotes de distribuição. O pacote webOS contém somente o app da TV; o back office e a geração por IA rodam no servidor do computador.
+
 Para criar os três canais de demonstração e uma grade identificada como demonstração para a data de hoje em Brasília (sem consultar o YouTube):
 
 ```sh

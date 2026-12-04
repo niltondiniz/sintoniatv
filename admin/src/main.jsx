@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../app/icons.js';
 import './styles.css';
@@ -56,6 +56,11 @@ function App() {
   const [urlErrors, setUrlErrors] = useState([]);
   const [resolving, setResolving] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [generationId, setGenerationId] = useState('');
+  const [generation, setGeneration] = useState(null);
+  const [startingGeneration, setStartingGeneration] = useState(false);
+  const loadedGenerationRef = useRef('');
   const [channelForm, setChannelForm] = useState({ number: '', name: '', category: '', description: '', mark: '', color: '#3464f4' });
   const [creatingChannel, setCreatingChannel] = useState(false);
 
@@ -104,6 +109,39 @@ function App() {
   useEffect(() => {
     if (auth === 'signed-in' && selectedChannel && date) loadSchedule(selectedChannel, date);
   }, [auth, selectedChannel, date]);
+
+  useEffect(() => {
+    if (auth !== 'signed-in' || !selectedChannel || !date) return;
+    const savedId = localStorage.getItem(generationStorageKey(selectedChannel, date));
+    if (savedId) { setGenerationId(savedId); setGeneration(null); }
+    else { setGenerationId(''); setGeneration(null); }
+  }, [auth, selectedChannel, date]);
+
+  useEffect(() => {
+    if (!generationId || auth !== 'signed-in') return;
+    let active = true;
+    let timer;
+    const poll = async () => {
+      try {
+        const result = await api(`/api/admin/ai/generations/${encodeURIComponent(generationId)}`);
+        if (!active) return;
+        const current = result.generation;
+        setGeneration(current);
+        if (current.status === 'ready') {
+          if (loadedGenerationRef.current !== generationId) {
+            loadedGenerationRef.current = generationId;
+            setPlaylist((current.result?.videos || []).map((video, index) => ({ ...video, _entryId:`ai-${generationId}-${index}` })));
+            setComposer(true);
+          }
+          return;
+        }
+        if (['failed', 'interrupted'].includes(current.status)) return;
+      } catch (cause) { if (active && cause.status !== 401) handleError(cause); }
+      if (active) timer = setTimeout(poll, 2000);
+    };
+    poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [generationId, auth]);
 
   function handleError(cause) {
     setError(cause?.message || 'O servidor não respondeu. Verifique a conexão e tente novamente.');
@@ -196,16 +234,33 @@ function App() {
     setError('');
     try {
       await api(`/api/admin/channels/${encodeURIComponent(selectedChannel)}/schedules`, {
-        method: 'POST', body: JSON.stringify({ date, videoIds: playlist.map(item => item.videoId) })
+        method: 'POST', body: JSON.stringify({ date, videoIds: playlist.map(item => item.videoId), ...(generation?.status === 'ready' ? { generationId:generation.id } : {}) })
       });
+      if (generation?.status === 'ready') localStorage.removeItem(generationStorageKey(selectedChannel, date));
+      setGeneration(null); setGenerationId('');
       await loadSchedule(selectedChannel, date);
     } catch (cause) {
       handleError(cause);
-      if (cause.status === 409) {
+      if (cause.status === 409 && generation?.status === 'ready') {
+        // Keep the generated preview available for review when another writer won the date race.
+      } else if (cause.status === 409) {
         await loadSchedule(selectedChannel, date);
         setError(cause.message);
       }
     } finally { setSaving(false); }
+  }
+
+  async function startGeneration() {
+    if (!aiPrompt.trim()) { setError('Descreva o conteúdo que deseja gerar.'); return; }
+    const idempotencyKey = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setStartingGeneration(true); setError(''); setGeneration(null); setPlaylist([]); loadedGenerationRef.current = '';
+    try {
+      const result = await api('/api/admin/ai/generations', { method:'POST', body:JSON.stringify({ channelId:selectedChannel, date, prompt:aiPrompt, idempotencyKey }) });
+      const id = result.generation.id;
+      localStorage.setItem(generationStorageKey(selectedChannel, date), id);
+      setGenerationId(id); setGeneration(result.generation);
+    } catch (cause) { handleError(cause); }
+    finally { setStartingGeneration(false); }
   }
 
   if (auth === 'checking') return <div className="session-check"><div className="spinner" />Verificando sessão</div>;
@@ -240,6 +295,7 @@ function App() {
               composer={composer} setComposer={setComposer} urlText={urlText} setUrlText={setUrlText}
               playlist={playlist} resolving={resolving} saving={saving} urlErrors={urlErrors}
               resolveUrls={resolveUrls} moveEntry={moveEntry} removeEntry={removeEntry} saveSchedule={saveSchedule}
+              aiPrompt={aiPrompt} setAiPrompt={setAiPrompt} generation={generation} startingGeneration={startingGeneration} startGeneration={startGeneration}
               canCreate={!exactSavedSchedule}
             />
           ) : (
@@ -280,7 +336,7 @@ function Login({ error, onSubmit }) {
 function ProgramPage(props) {
   const { channels, channel, selectedChannel, setSelectedChannel, date, setDate, schedule, loadingSchedule, reload,
     composer, setComposer, urlText, setUrlText, playlist, resolving, saving, urlErrors, resolveUrls, moveEntry,
-    removeEntry, saveSchedule, canCreate } = props;
+    removeEntry, saveSchedule, canCreate, aiPrompt, setAiPrompt, generation, startingGeneration, startGeneration } = props;
   const projection = useMemo(() => projectPlaylist(playlist), [playlist]);
 
   return (
@@ -313,6 +369,15 @@ function ProgramPage(props) {
             <section className="composer">
               <div className="composer-title"><div><span className="eyebrow">NOVA PROGRAMAÇÃO</span><h2>{channel.name} <span className="heading-date">· {formatDate(date)}</span></h2></div><button className="text-button" onClick={() => setComposer(false)}>Cancelar</button></div>
 
+              <section className="ai-generation-panel">
+                <label htmlFor="ai-prompt">Buscar vídeos no YouTube <span>{aiPrompt.length}/4000</span></label>
+                <textarea id="ai-prompt" rows="3" maxLength="4000" value={aiPrompt} onChange={event => setAiPrompt(event.target.value)} placeholder="Ex.: Inglês B1, listening e conversação, vídeos entre 30 minutos e 3 horas." disabled={startingGeneration || ['queued','running'].includes(generation?.status)} />
+                <div className="ai-generation-actions"><button className="secondary-button" onClick={startGeneration} disabled={startingGeneration || ['queued','running'].includes(generation?.status) || !aiPrompt.trim()}>{startingGeneration || ['queued','running'].includes(generation?.status) ? <><span className="button-spinner" />Buscando vídeos</> : 'Buscar vídeos'}</button><span>O YouTube busca pelo texto; o servidor confere os metadados e monta 24 horas. Nada é salvo até você revisar e clicar em Salvar.</span></div>
+                {generation?.status === 'queued' || generation?.status === 'running' ? <p className="ai-status" role="status">{generation.status === 'queued' ? 'Na fila' : `Processando · ${stageLabel(generation.stage)}`}</p> : null}
+                {['failed','interrupted'].includes(generation?.status) && <p className="ai-status ai-error" role="alert">{generation.errorMessage || 'A geração foi interrompida.'} Você pode iniciar outra tentativa.</p>}
+                {generation?.status === 'ready' && <div className="ai-result-summary"><strong>Lista pronta · {generation.result?.summary?.selectedCount || playlist.length} vídeos</strong><span>YouTube Data API: {generation.usage?.youtube?.searchRequests || 0} páginas de busca · {generation.usage?.youtube?.videoListRequests || 0} consultas de metadados · {generation.usage?.youtube?.candidatesApproved || 0} vídeos aprovados</span>{generation.constraints?.minDurationSeconds || generation.constraints?.maxDurationSeconds ? <small>Faixa aplicada: {generation.constraints.minDurationSeconds ? formatDuration(generation.constraints.minDurationSeconds) : 'sem mínimo'} a {generation.constraints.maxDurationSeconds ? formatDuration(generation.constraints.maxDurationSeconds) : 'sem máximo'}</small> : null}{(generation.result?.warnings || []).map((warning, index) => <small key={index}>{warning}</small>)}</div>}
+              </section>
+
               <form className="url-entry" onSubmit={resolveUrls}>
                 <label htmlFor="video-urls">URLs do YouTube <span>uma URL por linha</span></label>
                 <div className="url-input-row"><textarea id="video-urls" rows="3" value={urlText} onChange={event => setUrlText(event.target.value)} placeholder={'https://www.youtube.com/watch?v=...\nhttps://youtu.be/...'} disabled={resolving || saving} /><button className="secondary-button" type="submit" disabled={resolving || saving || !urlText.trim()}>{resolving ? <><span className="button-spinner" />Consultando</> : <><Icon name="info" />Consultar vídeos</>}</button></div>
@@ -325,7 +390,7 @@ function ProgramPage(props) {
               {playlist.length === 0 ? <div className="playlist-empty"><span>＋</span><div><strong>Sua grade começa aqui</strong><p>Consulte URLs para adicionar vídeos à programação.</p></div></div> : (
                 <div className="playlist-table-wrap"><table className="playlist-table"><thead><tr><th>ORDEM E VÍDEO</th><th>DURAÇÃO</th><th>HORÁRIO PREVISTO</th><th aria-label="Ações" /></tr></thead><tbody>
                   {projection.entries.map((entry, index) => <tr key={entry._entryId} className={entry.omitted ? 'row-omitted' : ''}>
-                    <td><div className="video-cell"><span className="position-number">{String(index + 1).padStart(2, '0')}</span><span className="video-copy"><strong>{entry.title || 'Vídeo sem título'}</strong><small>{entry.author || entry.videoId}</small>{entry.omitted && <small className="omitted-label">Depois da virada · não será exibido</small>}</span></div></td>
+                    <td><div className="video-cell"><span className="position-number">{String(index + 1).padStart(2, '0')}</span><span className="video-copy"><strong>{entry.title || 'Vídeo sem título'}</strong><small>{entry.author || entry.videoId}</small><small><a href={entry.url || `https://www.youtube.com/watch?v=${entry.videoId}`} target="_blank" rel="noreferrer">Abrir no YouTube ↗</a></small>{entry.omitted && <small className="omitted-label">Depois da virada · não será exibido</small>}</span></div></td>
                     <td><span className="duration-cell">{formatDuration(entry.durationSeconds)}</span></td>
                     <td>{entry.omitted ? <span className="schedule-time muted-time">—</span> : <span className="schedule-time">{clockAt(entry.startSecond)} <i>→</i> {clockAt(entry.endSecond)}</span>}</td>
                     <td><div className="row-actions"><button className="small-control" title="Subir" aria-label={`Subir ${entry.title}`} onClick={() => moveEntry(index, -1)} disabled={index === 0 || resolving || saving}>↑</button><button className="small-control" title="Descer" aria-label={`Descer ${entry.title}`} onClick={() => moveEntry(index, 1)} disabled={index === playlist.length - 1 || resolving || saving}>↓</button><button className="small-control remove-control" title="Remover" aria-label={`Remover ${entry.title}`} onClick={() => removeEntry(entry._entryId)} disabled={resolving || saving}>×</button></div></td>
@@ -434,6 +499,9 @@ function formatDate(value) {
 function todayInSaoPaulo() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
+
+function generationStorageKey(channelId, date) { return `sintonia-youtube-generation:${channelId}:${date}`; }
+function stageLabel(stage) { return ({ interpreting:'preparando a busca', searching:'buscando vídeos no YouTube', evaluating:'validando metadados', scheduling:'montando a grade' })[stage] || 'iniciando'; }
 
 window.addEventListener('sintonia:open-channels', () => {
   window.dispatchEvent(new CustomEvent('sintonia:navigate', { detail: 'channels' }));

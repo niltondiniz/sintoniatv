@@ -8,6 +8,12 @@ const crypto = require('node:crypto');
 const { createMetadataService } = require('./video-metadata.cjs');
 const { createDatabase, DEFAULT_DATABASE_PATH } = require('../server/database.cjs');
 const { saveSchedule, getEffectiveSchedule, ScheduleError } = require('../server/schedules.cjs');
+const { createAIConfig } = require('../server/ai/config.cjs');
+const { createAIClients } = require('../server/ai/clients.cjs');
+const { createYouTubeAIClient } = require('./youtube-ai-client.cjs');
+const { GenerationRepository, GenerationError } = require('../server/ai/generations.cjs');
+const { validateGenerationRequest } = require('../server/ai/generation-requests.cjs');
+const { createGenerationRunner } = require('../server/ai/generation-runner.cjs');
 
 const root = path.resolve(__dirname, '../app');
 const adminRoot = path.resolve(__dirname, '../dist/admin');
@@ -18,16 +24,26 @@ const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 const DEFAULT_CHANNEL_COLOR = '#3464f4';
 
 function createServer(options = {}) {
+  const aiConfig = options.aiConfig || createAIConfig(options.env || process.env);
+  const youtubeApiKey = options.key ?? aiConfig.youtubeApiKey;
   const metadata = createMetadataService({
-    key: options.key ?? process.env.YOUTUBE_API_KEY,
+    key: youtubeApiKey,
     fetcher: options.fetcher,
     now: options.now
   });
+  const injectedAIClients = options.aiClients || {};
+  const youtubeAI = injectedAIClients.youtube || createYouTubeAIClient({
+    key: youtubeApiKey, fetcher:options.fetcher, metadataService:metadata
+  });
+  const aiClients = createAIClients({ youtube:youtubeAI });
   const ownsDatabase = !options.db;
   const db = options.db || createDatabase({ filename: options.databasePath || ':memory:' });
   const now = options.now || Date.now;
   const sessionTtlMs = options.sessionTtlMs ?? SESSION_TTL_MS;
   const sessions = new Map();
+  const generations = new GenerationRepository(db, { now });
+  generations.interruptActive();
+  const generationRunner = createGenerationRunner({ repository:generations, clients:aiClients, config:aiConfig, now });
 
   const server = http.createServer(async (request, response) => {
     try {
@@ -165,13 +181,51 @@ function createServer(options = {}) {
         if (!body.ok) { sendJson(response, 400, apiError('INVALID_JSON', 'O corpo deve ser um objeto JSON válido.')); return; }
         try {
           const schedule = await saveSchedule(db, {
-            channelId: adminSchedule[1], date: body.value.date, videoIds: body.value.videoIds, metadata, now
+            channelId: adminSchedule[1], date: body.value.date, videoIds: body.value.videoIds, metadata, now,
+            generationId:body.value.generationId
           });
           sendJson(response, 201, { schedule });
         } catch (error) {
           if (error instanceof ScheduleError) sendJson(response, error.status, apiError(error.code, error.message));
           else sendJson(response, 500, apiError('SCHEDULE_SAVE_FAILED', 'Não foi possível salvar a programação; nenhuma alteração foi mantida.'));
         }
+        return;
+      }
+
+      if (pathname === '/api/admin/ai/generations' && request.method === 'POST') {
+        const session = getSession(request, sessions, now());
+        if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
+        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+          sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
+          return;
+        }
+        const body = await readJson(request);
+        if (!body.ok) { sendJson(response, 400, apiError('INVALID_JSON', 'O corpo deve ser um objeto JSON válido.')); return; }
+        try {
+          const input = validateGenerationRequest(db, body.value, aiConfig, { checkConfiguration:false, checkSchedule:false });
+          if (generations.findByIdempotencyKey(input.idempotencyKey)) {
+            const repeated = generations.createOrReuse(input);
+            sendJson(response, 200, { generation:repeated.generation });
+            return;
+          }
+          validateGenerationRequest(db, body.value, aiConfig);
+          const created = generations.createOrReuse(input);
+          if (!created.reused) generationRunner.start(created.generation.id);
+          sendJson(response, created.reused ? 200 : 202, { generation:created.generation });
+        } catch (error) {
+          if (error instanceof GenerationError) sendJson(response, error.status, apiError(error.code, error.message));
+          else sendJson(response, 500, apiError('INTERNAL_ERROR', 'Não foi possível iniciar a geração.'));
+        }
+        return;
+      }
+
+      const generationRoute = pathname.match(/^\/api\/admin\/ai\/generations\/([0-9a-f-]{36})$/i);
+      if (generationRoute && request.method === 'GET') {
+        const session = getSession(request, sessions, now());
+        if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
+        const generation = generations.findById(generationRoute[1]);
+        if (!generation) { sendJson(response, 404, apiError('GENERATION_NOT_FOUND', 'Geração não encontrada.')); return; }
+        sendJson(response, 200, { generation });
         return;
       }
 
@@ -256,6 +310,8 @@ function createServer(options = {}) {
     }
   });
 
+  // Dependências ficam no processo do servidor e nunca são incluídas nas respostas HTTP.
+  server.ai = Object.freeze({ config: aiConfig, clients: aiClients, generations, runner:generationRunner });
   if (ownsDatabase) server.on('close', () => db.close());
   return server;
 }

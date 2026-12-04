@@ -47,7 +47,30 @@ const MIGRATIONS = [
    );
    CREATE INDEX schedules_channel_date_idx ON schedules(channel_id, date DESC);
    CREATE UNIQUE INDEX schedule_items_position_idx ON schedule_items(schedule_id, position);`,
-  `ALTER TABLE schedules ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0 CHECK (is_demo IN (0, 1));`
+  `ALTER TABLE schedules ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0 CHECK (is_demo IN (0, 1));`,
+  `CREATE TABLE ai_generations (
+     id TEXT PRIMARY KEY,
+     channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE RESTRICT,
+     date TEXT NOT NULL,
+     prompt TEXT NOT NULL,
+     request_hash TEXT NOT NULL,
+     constraints_json TEXT,
+     status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'ready', 'failed', 'interrupted')),
+     stage TEXT CHECK (stage IS NULL OR stage IN ('interpreting', 'searching', 'evaluating', 'scheduling')),
+     result_json TEXT,
+     model TEXT,
+     usage_json TEXT,
+     error_code TEXT,
+     error_message TEXT,
+     idempotency_key TEXT NOT NULL UNIQUE,
+     schedule_id TEXT REFERENCES schedules(id) ON DELETE RESTRICT,
+     created_at TEXT NOT NULL,
+     started_at TEXT,
+     finished_at TEXT
+   );
+   CREATE INDEX ai_generations_channel_date_idx ON ai_generations(channel_id, date, created_at DESC);
+   CREATE UNIQUE INDEX ai_generations_single_active_idx ON ai_generations((1))
+     WHERE status IN ('queued', 'running');`
 ];
 
 function createDatabase(options = {}) {

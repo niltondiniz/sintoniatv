@@ -1,5 +1,11 @@
+'use strict';
+
 const ID = /^[A-Za-z0-9_-]{11}$/;
-function problem(status, code) { return Object.assign(new Error(code), { status, code }); }
+const BATCH_SIZE = 50;
+const CACHE_TTL_MS = 15 * 60 * 1000;
+
+function problem(status, code, message = code) { return Object.assign(new Error(message), { status, code }); }
+
 function durationInSeconds(duration) {
   if (typeof duration !== 'string') return null;
   const match = duration.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
@@ -9,43 +15,113 @@ function durationInSeconds(duration) {
     Number(match[3] || 0) * 60 + Number(match[4] || 0);
   return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null;
 }
+
 function createMetadataService({ key = '', fetcher = fetch, now = Date.now } = {}) {
   const cache = new Map(), pending = new Map();
-  async function load(id) {
-    const url = new URL('https://www.googleapis.com/youtube/v3/videos');
-    url.search = new URLSearchParams({ part: 'snippet,statistics,contentDetails,status', id, key }).toString();
+
+  async function fetchBatch(ids) {
+    const url = new URL('https://youtube.googleapis.com/youtube/v3/videos');
+    url.search = new URLSearchParams({
+      part: 'snippet,statistics,contentDetails,status', id: ids.join(','), key
+    }).toString();
     let response;
     try { response = await fetcher(url, { signal: AbortSignal.timeout(8000) }); }
-    catch { throw problem(502, 'YOUTUBE_UNAVAILABLE'); }
-    if (!response.ok) throw problem(502, 'YOUTUBE_UNAVAILABLE');
-    let body;
-    try { body = await response.json(); } catch { throw problem(502, 'YOUTUBE_UNAVAILABLE'); }
-    const video = body.items?.find(item => item.id === id);
-    if (!video) throw problem(404, 'VIDEO_NOT_FOUND');
-    const snippet = video.snippet || {}, stats = video.statistics || {};
-    const duration = video.contentDetails?.duration || null;
-    const metadata = {
-      videoId: id, title: snippet.title || '', description: snippet.description || '',
-      channelTitle: snippet.channelTitle || '', channelId: snippet.channelId || '',
-      publishedAt: snippet.publishedAt || null,
-      viewCount: /^\d+$/.test(String(stats.viewCount)) ? String(stats.viewCount) : null,
-      duration,
-      durationSeconds: durationInSeconds(duration),
-      isEmbeddable: video.status?.embeddable !== false,
-      isLive: snippet.liveBroadcastContent === 'live',
-      fetchedAt: new Date(now()).toISOString()
-    };
-    if (cache.size >= 100) cache.delete(cache.keys().next().value);
-    cache.set(id, { value: metadata, expires: now() + 15 * 60 * 1000 });
-    return metadata;
+    catch { throw problem(502, 'YOUTUBE_UNAVAILABLE', 'Não foi possível consultar o YouTube.'); }
+    let body = {};
+    try { body = await response.json(); } catch {}
+    if (!response.ok) throw youtubeAPIError(response.status, body);
+    if (!body || !Array.isArray(body.items)) throw problem(502, 'YOUTUBE_INVALID_RESPONSE', 'O YouTube retornou uma resposta inválida.');
+    return body.items.filter(item => item && ID.test(item.id || '')).map(item => normalizeVideo(item, now));
   }
-  return async function metadata(id) {
-    if (!ID.test(id)) throw problem(400, 'INVALID_VIDEO_ID');
-    if (!key) throw problem(503, 'METADATA_NOT_CONFIGURED');
+
+  async function getMany(videoIds, { onRequest } = {}) {
+    if (!Array.isArray(videoIds) || videoIds.some(id => typeof id !== 'string' || !ID.test(id))) {
+      throw problem(400, 'INVALID_VIDEO_ID', 'Um ID de vídeo é inválido.');
+    }
+    if (!key) throw problem(503, 'METADATA_NOT_CONFIGURED', 'Configure uma chave da API do YouTube.');
+    const ids = Array.from(new Set(videoIds));
+    const missing = ids.filter(id => !hasFreshCache(id) && !pending.has(id));
+    for (let offset = 0; offset < missing.length; offset += BATCH_SIZE) {
+      const batchIds = missing.slice(offset, offset + BATCH_SIZE);
+      if (onRequest) onRequest(batchIds.length);
+      const batch = fetchBatch(batchIds).then(videos => {
+        const byId = new Map(videos.map(video => [video.videoId, video]));
+        for (const id of batchIds) remember(id, byId.get(id) || null);
+        return byId;
+      });
+      for (const id of batchIds) {
+        const request = batch.then(byId => byId.get(id) || null);
+        pending.set(id, request);
+        request.then(() => clearPending(id, request), () => clearPending(id, request));
+      }
+    }
+
+    const resolved = await Promise.all(ids.map(async id => validCache(id) || await pending.get(id) || null));
+    return resolved.filter(Boolean);
+  }
+
+  function validCache(id) {
     const entry = cache.get(id);
-    if (entry && entry.expires > now()) return entry.value;
-    if (!pending.has(id)) pending.set(id, load(id).finally(() => pending.delete(id)));
-    return pending.get(id);
+    return entry && entry.expires > now() ? entry.value : null;
+  }
+
+  function hasFreshCache(id) {
+    const entry = cache.get(id);
+    return Boolean(entry && entry.expires > now());
+  }
+
+  function remember(id, value) {
+    if (cache.size >= 100 && !cache.has(id)) cache.delete(cache.keys().next().value);
+    cache.set(id, { value, expires: now() + CACHE_TTL_MS });
+  }
+
+  function clearPending(id, request) {
+    if (pending.get(id) === request) pending.delete(id);
+  }
+
+  async function metadata(id) {
+    if (typeof id !== 'string' || !ID.test(id)) throw problem(400, 'INVALID_VIDEO_ID', 'O ID do vídeo é inválido.');
+    const video = (await getMany([id]))[0];
+    if (!video) throw problem(404, 'VIDEO_NOT_FOUND', 'O vídeo não foi encontrado ou não está acessível.');
+    return video;
+  }
+
+  metadata.getMany = getMany;
+  metadata.cacheSize = () => cache.size;
+  return metadata;
+}
+
+function normalizeVideo(item, now) {
+  const snippet = item.snippet || {}, stats = item.statistics || {};
+  const contentDetails = item.contentDetails || {}, status = item.status || {};
+  return {
+    videoId: item.id,
+    title: snippet.title || '',
+    description: snippet.description || '',
+    channelTitle: snippet.channelTitle || '',
+    channelId: snippet.channelId || '',
+    publishedAt: snippet.publishedAt || null,
+    viewCount: /^\d+$/.test(String(stats.viewCount)) ? String(stats.viewCount) : null,
+    duration: contentDetails.duration || null,
+    durationSeconds: durationInSeconds(contentDetails.duration),
+    isEmbeddable: typeof status.embeddable === 'boolean' ? status.embeddable : null,
+    privacyStatus: status.privacyStatus || null,
+    isLive: snippet.liveBroadcastContent === 'live',
+    regionRestriction: contentDetails.regionRestriction || null,
+    fetchedAt: new Date(now()).toISOString()
   };
 }
-module.exports = { createMetadataService, durationInSeconds };
+
+function youtubeAPIError(status, body) {
+  const reason = body && body.error && Array.isArray(body.error.errors) && body.error.errors[0] && body.error.errors[0].reason;
+  if (['quotaExceeded', 'dailyLimitExceeded', 'userRateLimitExceeded', 'rateLimitExceeded'].includes(reason)) {
+    return problem(429, 'YOUTUBE_QUOTA_EXCEEDED', 'A cota da API do YouTube foi atingida.');
+  }
+  if (reason === 'keyInvalid' || reason === 'accessNotConfigured') {
+    return problem(503, 'YOUTUBE_AUTH_FAILED', 'A chave ou a API do YouTube não está configurada corretamente.');
+  }
+  if (status === 429) return problem(429, 'YOUTUBE_RATE_LIMITED', 'O YouTube limitou temporariamente as consultas.');
+  return problem(502, 'YOUTUBE_UNAVAILABLE', 'Não foi possível consultar o YouTube.');
+}
+
+module.exports = { createMetadataService, durationInSeconds, youtubeAPIError, BATCH_SIZE, CACHE_TTL_MS };

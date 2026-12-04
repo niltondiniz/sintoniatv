@@ -111,6 +111,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .text-button { padding: 6px 0; border: 0; color: #77839a; background: transparent; font-size: 11px; font-weight: 650; }
 .text-button:hover { color: var(--red); }
 .url-entry { padding: 20px 0 19px; border-bottom: 1px solid #edf0f5; }
+.ai-generation-panel { padding: 18px 0 20px; border-bottom: 1px solid #edf0f5; }
+.ai-generation-panel>label { display: flex; justify-content: space-between; margin-bottom: 8px; color: #505b71; font-size: 11px; font-weight: 670; }
+.ai-generation-panel>label span { color: #99a2b3; font-size: 10px; font-weight: 450; }
+.ai-generation-panel textarea { width: 100%; min-height: 78px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 10px 11px; color: var(--ink); font: inherit; font-size: 12px; outline: none; }
+.ai-generation-panel textarea:focus { border-color: #8ca8ff; box-shadow: 0 0 0 3px #3464f414; }
+.ai-generation-actions { display: flex; align-items: center; gap: 12px; margin-top: 9px; }
+.ai-generation-actions>span, .ai-status { color: #929bad; font-size: 10px; line-height: 1.5; }
+.ai-status { margin: 10px 0 0; color: #365ac0; }
+.ai-error { color: #ba4242; }
+.ai-result-summary { display: grid; gap: 5px; padding: 11px 13px; margin-top: 11px; border: 1px solid #dce7ff; border-radius: 9px; background: #f5f8ff; color: #56627a; font-size: 10px; }
+.ai-result-summary strong { color: #284990; font-size: 12px; }
+.ai-result-summary small { line-height: 1.45; }
 .url-entry label { display: flex; justify-content: space-between; margin-bottom: 8px; }
 .url-entry label span { color: #99a2b3; font-size: 10px; font-weight: 450; }
 .url-input-row { display: flex; align-items: stretch; gap: 10px; }

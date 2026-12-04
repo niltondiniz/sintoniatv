@@ -14,7 +14,7 @@ class ScheduleError extends Error {
   }
 }
 
-async function saveSchedule(db, { channelId, date, videoIds, metadata, now = Date.now }) {
+async function saveSchedule(db, { channelId, date, videoIds, metadata, now = Date.now, generationId = null }) {
   try { parseDate(date); }
   catch { throw new ScheduleError(400, 'INVALID_DATE', 'Informe uma data válida no formato YYYY-MM-DD.'); }
   if (!Array.isArray(videoIds) || videoIds.some(id => typeof id !== 'string' || !VIDEO_ID.test(id))) {
@@ -22,20 +22,39 @@ async function saveSchedule(db, { channelId, date, videoIds, metadata, now = Dat
   }
   const channel = db.prepare('SELECT id FROM channels WHERE id = ?').get(channelId);
   if (!channel) throw new ScheduleError(404, 'CHANNEL_NOT_FOUND', 'Canal não encontrado.');
+  if (generationId !== null) {
+    if (typeof generationId !== 'string' || !/^[0-9a-f-]{36}$/i.test(generationId)) {
+      throw new ScheduleError(400, 'INVALID_GENERATION_ID', 'A geração associada é inválida.');
+    }
+    const generation = db.prepare(`SELECT id FROM ai_generations
+      WHERE id = ? AND channel_id = ? AND date = ? AND status = 'ready' AND (schedule_id IS NULL OR schedule_id = '')`)
+      .get(generationId, channelId, date);
+    if (!generation) throw new ScheduleError(409, 'GENERATION_NOT_READY', 'A sugestão não está pronta para ser salva nesta data.');
+  }
 
   let verified;
   try {
-    verified = await Promise.all(videoIds.map(async videoId => {
-      let value;
-      try { value = await metadata(videoId); }
-      catch (error) {
-        const code = error.code || 'YOUTUBE_UNAVAILABLE';
-        const message = code === 'METADATA_NOT_CONFIGURED'
-          ? 'Configure uma chave da API do YouTube para salvar a programação.'
-          : code === 'VIDEO_NOT_FOUND'
-            ? 'Um dos vídeos não foi encontrado ou não está acessível.'
-            : 'Não foi possível confirmar os metadados de todos os vídeos.';
-        throw new ScheduleError(error.status || 502, code, message);
+    let values;
+    try {
+      if (typeof metadata.getMany === 'function') {
+        values = await metadata.getMany(videoIds);
+      } else {
+        values = await Promise.all(videoIds.map(videoId => metadata(videoId)));
+      }
+    } catch (error) {
+      const code = error.code || 'YOUTUBE_UNAVAILABLE';
+      const message = code === 'METADATA_NOT_CONFIGURED'
+        ? 'Configure uma chave da API do YouTube para salvar a programação.'
+        : code === 'VIDEO_NOT_FOUND'
+          ? 'Um dos vídeos não foi encontrado ou não está acessível.'
+          : 'Não foi possível confirmar os metadados de todos os vídeos.';
+      throw new ScheduleError(error.status || 502, code, message);
+    }
+    const byId = new Map(values.map(value => [value.videoId, value]));
+    verified = videoIds.map(videoId => {
+      const value = byId.get(videoId);
+      if (!value) {
+        throw new ScheduleError(404, 'VIDEO_NOT_FOUND', 'Um dos vídeos não foi encontrado ou não está acessível.');
       }
       if (!Number.isSafeInteger(value.durationSeconds) || value.durationSeconds <= 0) {
         throw new ScheduleError(422, 'VIDEO_DURATION_UNAVAILABLE', 'Todos os vídeos precisam ter duração conhecida.');
@@ -51,7 +70,7 @@ async function saveSchedule(db, { channelId, date, videoIds, metadata, now = Dat
         durationSeconds: value.durationSeconds,
         checkedAt: value.fetchedAt || new Date(now()).toISOString()
       };
-    }));
+    });
   } catch (error) {
     if (error instanceof ScheduleError) throw error;
     throw new ScheduleError(502, 'YOUTUBE_UNAVAILABLE', 'Não foi possível confirmar os metadados dos vídeos.');
@@ -90,9 +109,18 @@ async function saveSchedule(db, { channelId, date, videoIds, metadata, now = Dat
       addItem.run(schedule.id, item.position, item.videoId, item.title, item.author, item.description,
         item.sourceDurationSeconds, item.startSecond, item.endSecond, item.isRepeat ? 1 : 0);
     }
+    if (generationId) {
+      const associated = db.prepare(`UPDATE ai_generations SET schedule_id = ?
+        WHERE id = ? AND channel_id = ? AND date = ? AND status = 'ready' AND schedule_id IS NULL`)
+        .run(schedule.id, generationId, channelId, date);
+      if (Number(associated.changes) !== 1) {
+        throw new ScheduleError(409, 'GENERATION_NOT_READY', 'A sugestão foi alterada ou já está associada a outra grade.');
+      }
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
+    if (error instanceof ScheduleError) throw error;
     if (isScheduleConflict(error)) {
       throw new ScheduleError(409, 'SCHEDULE_ALREADY_EXISTS', 'Já existe uma programação salva para esse canal e essa data.');
     }

@@ -22,18 +22,16 @@ function durationIso(seconds) {
 function createMetadataFixture(durations = { [A]: 85800, [B]: 87000 }) {
   const calls = new Map();
   const fetcher = async requestUrl => {
-    const id = new URL(requestUrl).searchParams.get('id');
-    calls.set(id, (calls.get(id) || 0) + 1);
-    const seconds = durations[id];
-    if (seconds === undefined) return { ok: true, json: async () => ({ items: [] }) };
+    const ids = new URL(requestUrl).searchParams.get('id').split(',');
+    for (const id of ids) calls.set(id, (calls.get(id) || 0) + 1);
     return {
       ok: true,
-      json: async () => ({ items: [{
+      json: async () => ({ items: ids.filter(id => durations[id] !== undefined).map(id => ({
         id,
         snippet: { title: `Título ${id}`, channelTitle: `Autor ${id}`, description: `Descrição ${id}` },
-        contentDetails: { duration: durationIso(seconds) },
+        contentDetails: { duration: durationIso(durations[id]) },
         status: { embeddable: true }
-      }] })
+      })) })
     };
   };
   return { fetcher, calls };
@@ -253,4 +251,25 @@ test('grade salva continua consultável após reabrir SQLite; seed é demonstrat
   assert.equal(seedDb.prepare(`SELECT title FROM schedule_items WHERE schedule_id =
     (SELECT id FROM schedules WHERE channel_id = 'blender' AND date = '2026-12-03') AND position = 0`).get().title, 'Grade customizada');
   seedDb.close();
+});
+
+test('salvar grade valida metadados em lote quando o serviço oferece getMany', async () => {
+  const db = createDatabase({ filename: ':memory:' });
+  db.prepare('INSERT INTO channels (id, number, name, created_at) VALUES (?, ?, ?, ?)')
+    .run('batch', 1, 'Lote', '2026-12-03T00:00:00Z');
+  const batchSizes = [];
+  const metadata = Object.assign(async () => { throw new Error('deve usar getMany'); }, {
+    async getMany(ids) {
+      batchSizes.push(ids.length);
+      return [{ videoId: A, title: 'Vídeo', channelTitle: 'Canal', durationSeconds: 1800 }];
+    }
+  });
+  const { saveSchedule } = require('../server/schedules.cjs');
+  const schedule = await saveSchedule(db, {
+    channelId: 'batch', date: '2026-12-03', videoIds: Array(48).fill(A), metadata
+  });
+  assert.deepEqual(batchSizes, [48]);
+  assert.equal(schedule.items.length, 48);
+  assert.equal(schedule.baseDurationSeconds, 86400);
+  db.close();
 });
