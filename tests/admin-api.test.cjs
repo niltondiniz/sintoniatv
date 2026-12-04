@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const { createServer } = require('../scripts/serve.cjs');
 const { createDatabase } = require('../server/database.cjs');
 
@@ -77,6 +78,36 @@ test('login e escrita aceitam a origem HTTPS da porta do Codespaces via HTTP', a
 
   const channel = await fetch(base + '/api/admin/channels', jsonOptions(origin, { number: 1, name: 'Teste' }, { Cookie: cookie }));
   assert.equal(channel.status, 201);
+
+  const rewrittenOrigin = 'http://localhost:4000';
+  const proxyHeaders = { Host: new URL(origin).host, Referer: origin + '/admin/', 'Sec-Fetch-Site': 'same-origin' };
+  // Send the headers as the forwarding proxy would, without browser Fetch rewriting them.
+  const tunneledPost = (url, data, overrides = {}) => new Promise((resolve, reject) => {
+    const { method, headers, body } = jsonOptions(rewrittenOrigin, data, { ...proxyHeaders, ...overrides });
+    const request = http.request(url, { method, headers }, response => {
+      response.resume();
+      response.on('end', () => resolve(response));
+      response.on('error', reject);
+    });
+    request.on('error', reject);
+    request.end(body);
+  });
+  const tunneledLogin = await tunneledPost(loginUrl, credentials);
+  assert.equal(tunneledLogin.statusCode, 200);
+  const tunneledCookie = tunneledLogin.headers['set-cookie'][0].split(';', 1)[0];
+  const tunneledChannel = await tunneledPost(base + '/api/admin/channels',
+    { number: 2, name: 'Via túnel' }, { Cookie: tunneledCookie });
+  assert.equal(tunneledChannel.statusCode, 201);
+
+  for (const overrides of [
+    { Referer: '' },
+    { Referer: 'https://other-space-4000.app.github.dev/admin/' },
+    { Host: 'other-space-4000.app.github.dev' },
+    { 'Sec-Fetch-Site': 'cross-site' }
+  ]) {
+    const rejected = await tunneledPost(loginUrl, credentials, overrides);
+    assert.equal(rejected.statusCode, 403);
+  }
 
   for (const foreignOrigin of ['https://sintonia-preview-3000.app.github.dev', 'https://other-space-4000.app.github.dev']) {
     const rejected = await fetch(loginUrl, jsonOptions(foreignOrigin, credentials, {
