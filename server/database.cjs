@@ -71,7 +71,12 @@ const MIGRATIONS = [
    CREATE INDEX ai_generations_channel_date_idx ON ai_generations(channel_id, date, created_at DESC);
    CREATE UNIQUE INDEX ai_generations_single_active_idx ON ai_generations((1))
      WHERE status IN ('queued', 'running');`,
-  `ALTER TABLE ai_generations ADD COLUMN language_code TEXT;`
+  `ALTER TABLE ai_generations ADD COLUMN language_code TEXT;`,
+  `CREATE TABLE video_embed_blocks (
+     video_id TEXT PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+     expires_at INTEGER NOT NULL
+   );
+   CREATE INDEX schedule_items_video_id_idx ON schedule_items(video_id);`
 ];
 
 function createDatabase(options = {}) {

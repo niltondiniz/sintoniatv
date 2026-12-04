@@ -7,7 +7,7 @@ const { buildYouTubeSearchPlan } = require('./youtube-search-plan.cjs');
 
 const ENGINE = 'YouTube Data API v3 + seleção Node.js';
 
-function createGenerationRunner({ repository, clients, config, now = Date.now } = {}) {
+function createGenerationRunner({ repository, clients, config, now = Date.now, isBlocked } = {}) {
   if (!repository || !clients || !config) throw new TypeError('generation runner dependencies are required');
   const run = async id => {
     const generation = repository.start(id);
@@ -24,7 +24,7 @@ function createGenerationRunner({ repository, clients, config, now = Date.now } 
       repository.setStage(id, 'searching', { constraints, usage, model:ENGINE });
 
       const found = await withTimeout(collectYouTubeCandidates(clients.youtube, {
-        queries:plan.queries, constraints:plan.constraints, limits:config.limits
+        queries:plan.queries, constraints:plan.constraints, limits:config.limits, isBlocked
       }), remaining(deadline, now()));
       usage.youtube = found.usage;
       if (!found.candidates.length) {

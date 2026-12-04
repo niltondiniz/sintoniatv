@@ -5,7 +5,7 @@ const { GenerationError } = require('./generations.cjs');
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const BR = 'BR';
 
-async function collectYouTubeCandidates(youtube, { queries, constraints = {}, limits = {}, onMetadataRequest } = {}) {
+async function collectYouTubeCandidates(youtube, { queries, constraints = {}, limits = {}, isBlocked = () => false } = {}) {
   if (!youtube || typeof youtube.searchVideos !== 'function' || typeof youtube.getVideos !== 'function') {
     throw new GenerationError(503, 'YOUTUBE_NOT_CONFIGURED', 'A busca do YouTube não está disponível.');
   }
@@ -37,7 +37,7 @@ async function collectYouTubeCandidates(youtube, { queries, constraints = {}, li
       if (!results) throw new GenerationError(502, 'YOUTUBE_INVALID_RESPONSE', 'O YouTube retornou resultados inválidos.');
       for (const result of results) {
         const id = typeof result === 'string' ? result : result && (result.videoId || result.id);
-        if (!VIDEO_ID.test(id || '') || ids.has(id)) continue;
+        if (!VIDEO_ID.test(id || '') || ids.has(id) || isBlocked(id)) continue;
         if (ids.size >= maxCandidates) break;
         ids.add(id);
         searchMetadata.set(id, typeof result === 'object' ? result : { videoId:id });
@@ -59,7 +59,7 @@ async function collectYouTubeCandidates(youtube, { queries, constraints = {}, li
   const candidates = [];
   for (const id of ids) {
     const video = metadataById.get(id);
-    if (!video || !isEligible(video, constraints)) continue;
+    if (!video || isBlocked(id) || !isEligible(video, constraints)) continue;
     const search = searchMetadata.get(id);
     candidates.push({
       videoId:id,

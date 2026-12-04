@@ -58,3 +58,38 @@ test('atualização da data detecta grade criada depois de uma resposta fora do 
   assert.equal(guide.resolve('c',Date.parse('2026-12-04T15:00:00Z')).episode.title,'Grade de hoje');
   assert.equal(calls,2);
 });
+
+test('recarrega as grades afetadas mesmo com uma consulta antiga em andamento', async () => {
+  const date = '2026-12-04';
+  const timestamp = Date.parse(date + 'T15:00:00Z');
+  let finishOldRequest;
+  let blocked = false;
+  const guide = Guide.create({
+    now: () => timestamp,
+    fetcher(url) {
+      const channelId = url.split('/')[3];
+      const videoId = blocked ? 'replacement' : 'blocked';
+      const response = { ok: true, json: async () => ({
+        channelId, requestedDate: date, serverNow: new Date(timestamp).toISOString(),
+        dayStart: date + 'T03:00:00Z', items: [
+          { position: 0, videoId, startSecond: 0, endSecond: 86400, sourceDurationSeconds: 86400 }
+        ]
+      }) };
+      if (channelId === 'other' && !blocked) {
+        return new Promise(resolve => { finishOldRequest = () => resolve(response); });
+      }
+      return Promise.resolve(response);
+    }
+  });
+  await guide.loadSchedule('active', date);
+  const oldSlot = guide.resolve('active', timestamp);
+  const oldRequest = guide.loadSchedule('other', date);
+  blocked = true;
+  const refresh = guide.refreshAfterBlock('active', date, 'blocked');
+  finishOldRequest();
+  await Promise.all([oldRequest, refresh]);
+  const newSlot = guide.resolve('active', timestamp);
+  assert.equal(newSlot.episode.videoId, 'replacement');
+  assert.notEqual(newSlot.key, oldSlot.key);
+  assert.equal(guide.resolve('other', timestamp).episode.videoId, 'replacement');
+});

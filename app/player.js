@@ -32,11 +32,13 @@
     this.player = null;
     this.host.innerHTML = '';
   };
-  Player.prototype.load = function (slot) {
+  Player.prototype.load = function (slot, options) {
+    options = options || {};
     this.dispose();
     var self = this, epoch = this.epoch;
     this.slot = slot;
-    this.autoplayPending = true; this.autoplayRetried = false; this.autoplayFailed = false; this.userPaused = false;
+    var resume = options.resume !== false;
+    this.autoplayPending = resume; this.autoplayRetried = false; this.autoplayFailed = false; this.userPaused = !resume;
     this.events.state('loading');
     if (location.protocol !== 'https:' && location.protocol !== 'http:') {
       this.events.error('Para reproduzir YouTube, abra a interface por HTTP na rede interna ou por HTTPS. O player pode recusar a origem local do pacote.');
@@ -48,8 +50,9 @@
       self.events.state('embedded');
       self.player = new YT.Player(target, {
         width: '100%', height: '100%', videoId: slot.episode.videoId,
-        playerVars: { autoplay: 1, mute: self.muted ? 1 : 0, playsinline: 1, controls: 1, disablekb: 1, fs: 0, rel: 0,
-          start: slot.offset, origin: location.origin, hl: 'pt-BR' },
+        playerVars: { autoplay: resume ? 1 : 0, mute: self.muted ? 1 : 0, playsinline: 1, controls: 1, disablekb: 1, fs: 0, rel: 0,
+          cc_load_policy: self.captionsEnabled ? 1 : 0, cc_lang_pref: 'pt-BR',
+          start: Math.floor(options.startAt === undefined ? slot.offset : options.startAt), origin: location.origin, hl: 'pt-BR' },
         events: {
           onReady: function () {
             if (epoch !== self.epoch) return;
@@ -57,14 +60,14 @@
             self.player.setVolume(self.volume);
             if (self.muted) self.player.mute(); else self.player.unMute();
             // Reposiciona pelo relógio da grade após o player estar pronto.
-            self.player.seekTo(Math.max(0, (Date.now() - slot.start) / 1000), true);
-            self.applyCaptions();
+            var startAt = options.startAt === undefined ? Math.max(0, (Date.now() - slot.start) / 1000) : Math.max(0, options.startAt);
+            self.player.seekTo(startAt, true);
             /* Mantém os controles e anúncios oficiais do YouTube acessíveis. */
             var frame = self.player.getIframe();
             frame.title = slot.episode.title + ' — YouTube'; frame.tabIndex = -1;
             var permissions = frame.getAttribute('allow') || '';
             if (!/(^|;)\s*autoplay\b/.test(permissions)) frame.setAttribute('allow', permissions + (permissions ? '; ' : '') + 'autoplay');
-            self.player.playVideo();
+            if (resume) self.player.playVideo(); else self.player.pauseVideo();
             if (self.autoplayPending && !self.userPaused) {
               self.autoplayTimer = setTimeout(function () {
                 if (epoch !== self.epoch || !self.autoplayPending || self.userPaused || document.hidden) return;
@@ -93,9 +96,6 @@
             else if (event.data === YT.PlayerState.BUFFERING) self.events.state('buffering');
             else if (event.data === YT.PlayerState.ENDED) self.events.ended();
           },
-          onApiChange: function () {
-            if (epoch === self.epoch) self.applyCaptions();
-          },
           onError: function (event) {
             if (epoch !== self.epoch) return;
             self.playing = false;
@@ -103,7 +103,7 @@
             var message = event.data === 153 ? 'O YouTube recusou a identificação desta página. Confira a hospedagem HTTPS e a política de referência.' :
               (event.data === 101 || event.data === 150) ? 'O autor não permite reproduzir este vídeo em outros apps. Escolha outro canal.' :
               event.data === 100 ? 'Este vídeo foi removido ou está privado. Escolha outro canal.' : 'Não foi possível reproduzir este vídeo. Tente novamente ou escolha outro canal.';
-            self.events.error(message);
+            self.events.error(message, event.data, slot);
           }
         }
       });
@@ -126,15 +126,15 @@
     if (this.ready) { if (this.muted) this.player.mute(); else this.player.unMute(); }
   };
   Player.prototype.setCaptionsEnabled = function (value) {
-    this.captionsEnabled = Boolean(value);
-    this.applyCaptions();
-  };
-  Player.prototype.applyCaptions = function () {
-    if (!this.ready || !this.player || typeof this.player.getOptions !== 'function') return;
-    try {
-      if (this.player.getOptions().indexOf('captions') < 0) return;
-      this.player.setOption('captions', 'track', this.captionsEnabled ? {} : null);
-    } catch (e) {}
+    value = Boolean(value);
+    if (this.captionsEnabled === value) return;
+    this.captionsEnabled = value;
+    if (this.ready && this.player && this.slot) {
+      var currentTime = this.player.getCurrentTime();
+      var resume = this.playing && !this.userPaused;
+      this.load(this.slot, { startAt: currentTime, resume: resume });
+      return;
+    }
   };
   Player.prototype.audio = function () {
     if (this.ready) {

@@ -90,8 +90,8 @@ test('candidatos são deduplicados e filtrados por disponibilidade, embedding, l
     { videoId:searchIds[7],title:'Permitido fora do Brasil',durationSeconds:1800,isEmbeddable:true,privacyStatus:'public',regionRestriction:{allowed:['US']} },
     { videoId:searchIds[8],title:'Curto demais',durationSeconds:800,isEmbeddable:true,privacyStatus:'public' },
     { videoId:searchIds[9],title:'Longo demais',durationSeconds:9000,isEmbeddable:true,privacyStatus:'public' },
-    { videoId:searchIds[10],title:'Segundo válido',durationSeconds:3600,isEmbeddable:true,privacyStatus:'unlisted' }
-  ];
+    { videoId:searchIds[10],title:'Segundo válido',durationSeconds:3600,isEmbeddable:true,privacyStatus:'public' }
+  ].map(video => ({ defaultAudioLanguage:'en', ...video }));
   const youtube = {
     async searchVideos(query, options) {
       searches++; assert.equal(query, 'English listening'); assert.equal(options.videoDuration, 'long');
@@ -117,7 +117,7 @@ test('respeita tetos de busca e candidatos e não repete uma chamada após quota
   let calls = 0;
   const limited = await collectYouTubeCandidates({
     async searchVideos(query, options) { calls++; assert.equal(options.maxResults, 2); return [id(1),id(2),id(3)]; },
-    async getVideos(ids, {onRequest}) { onRequest(); return ids.map(videoId=>({videoId,durationSeconds:1800,isEmbeddable:true})); }
+    async getVideos(ids, {onRequest}) { onRequest(); return ids.map(videoId=>({videoId,durationSeconds:1800,isEmbeddable:true,privacyStatus:'public'})); }
   }, { queries:['first','second','third'], limits:{AI_MAX_SEARCH_REQUESTS:2,AI_MAX_CANDIDATES:2} });
   assert.equal(calls,1);
   assert.equal(limited.candidates.length,2);
@@ -151,7 +151,7 @@ test('coleta páginas consecutivas até encontrar o teto configurado de candidat
       assert.equal(options.pageToken, 'page-2');
       return [id(3)].map(videoId=>({videoId}));
     },
-    async getVideos(ids, {onRequest}) { onRequest(); return ids.map(videoId=>({videoId,durationSeconds:86400,isEmbeddable:true})); }
+    async getVideos(ids, {onRequest}) { onRequest(); return ids.map(videoId=>({videoId,durationSeconds:86400,isEmbeddable:true,privacyStatus:'public'})); }
   };
   const result = await collectYouTubeCandidates(youtube, {
     queries:['English long-form listening'],
@@ -160,6 +160,17 @@ test('coleta páginas consecutivas até encontrar o teto configurado de candidat
   assert.equal(calls, 2);
   assert.deepEqual(result.candidates.map(video=>video.videoId), [id(1),id(2),id(3)]);
   assert.equal(result.usage.searchRequests, 2);
+});
+
+test('a busca descarta vídeos que o player já recusou', async () => {
+  const result = await collectYouTubeCandidates({
+    async searchVideos() { return [id(1), id(2)]; },
+    async getVideos(ids) {
+      assert.deepEqual(ids, [id(2)]);
+      return [{ videoId:id(2), durationSeconds:1800, isEmbeddable:true, privacyStatus:'public' }];
+    }
+  }, { queries:['Peppa'], isBlocked: videoId => videoId === id(1) });
+  assert.deepEqual(result.candidates.map(video => video.videoId), [id(2)]);
 });
 
 test('duration search filter é aproximado e restrição de região sem dados não exclui candidato', () => {

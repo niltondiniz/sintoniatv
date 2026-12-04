@@ -362,7 +362,7 @@ function ProgramPage(props) {
         <SavedSchedule schedule={schedule} channel={channel} />
       ) : (
         <>
-          {schedule?.offAir ? <div className="notice notice-neutral"><span className="notice-symbol">i</span><div><strong>Sem histórico para este canal</strong><p>Não existe uma grade salva nesta data ou antes dela. O canal está fora do ar.</p></div></div> : schedule && <div className="notice notice-fallback"><span className="notice-symbol">↶</span><div><strong>Grade anterior em vigor</strong><p>Sem programação salva para {formatDate(date)}. A consulta usa a grade de {formatDate(schedule.sourceDate)}. Criar uma grade para esta data substituirá o fallback.</p></div></div>}
+          {schedule?.offAir ? <div className="notice notice-neutral"><span className="notice-symbol">i</span><div><strong>Canal fora do ar</strong><p>{schedule.offAirReason === 'VIDEO_NOT_EMBEDDABLE' ? 'O YouTube bloqueou todos os vídeos da grade anterior. Monte uma nova programação para esta data.' : 'Não existe uma grade salva nesta data ou antes dela.'}</p></div></div> : schedule && <div className="notice notice-fallback"><span className="notice-symbol">↶</span><div><strong>Grade anterior em vigor</strong><p>Sem programação salva para {formatDate(date)}. A consulta usa a grade de {formatDate(schedule.sourceDate)}. Criar uma grade para esta data substituirá o fallback.</p></div></div>}
           {schedule && !schedule.offAir && <SavedSchedule schedule={schedule} channel={channel} />}
           {!composer ? (
             <section className="create-card"><div className="create-card-icon"><Icon name="schedule" /></div><div><span className="eyebrow">NOVA PROGRAMAÇÃO</span><h2>Monte a grade de {formatDate(date)}</h2><p>Adicione vídeos, organize a ordem e confira os horários antes de salvar.</p></div><button className="primary-button" onClick={() => setComposer(true)}>Montar programação <span>→</span></button></section>
@@ -419,9 +419,9 @@ function SavedSchedule({ schedule, channel }) {
   return <section className="saved-panel">
     <div className="saved-header"><div><span className="eyebrow">PROGRAMAÇÃO SALVA</span><h2>{channel.name} <span className="heading-date">· {formatDate(schedule.requestedDate)}</span></h2><p>{schedule.isFallback ? `Exibindo em somente leitura a grade de ${formatDate(schedule.sourceDate)}.` : 'Grade vinculada à data selecionada e somente leitura.'}</p></div><div className="saved-badges">{schedule.isDemo && <span className="demo-badge">DEMONSTRAÇÃO</span>}<span className="saved-badge"><i />Salva</span></div></div>
     <div className="saved-stats"><div><span>ITENS NA GRADE</span><strong>{schedule.items.length}</strong></div><div><span>DURAÇÃO BASE</span><strong>{formatDuration(schedule.baseDurationSeconds)}</strong></div><div><span>ORIGEM</span><strong>{schedule.sourceDate === schedule.requestedDate ? 'Data selecionada' : formatDate(schedule.sourceDate)}</strong></div></div>
-    <div className="saved-table-wrap"><table className="saved-table"><thead><tr><th>INÍCIO</th><th>VÍDEO</th><th>AUTOR</th><th>DURAÇÃO</th><th>FIM</th></tr></thead><tbody>
+    {schedule.offAirReason === 'VIDEO_NOT_EMBEDDABLE' ? <p>Canal fora do ar. O YouTube bloqueou a reprodução incorporada de todos os vídeos desta grade.</p> : <div className="saved-table-wrap"><table className="saved-table"><thead><tr><th>INÍCIO</th><th>VÍDEO</th><th>AUTOR</th><th>DURAÇÃO</th><th>FIM</th></tr></thead><tbody>
       {schedule.items.map(item => <tr key={`${item.position}-${item.videoId}`}><td className="saved-time">{clockAt(item.startSecond)}</td><td><strong>{item.title}</strong>{item.isRepeat && <span className="repeat-label">REPETIÇÃO</span>}</td><td>{item.author || '—'}</td><td>{formatDuration(item.endSecond - item.startSecond)}{item.sourceDurationSeconds > item.endSecond - item.startSecond && <small className="cut-label"> de {formatDuration(item.sourceDurationSeconds)}</small>}</td><td className="saved-time">{clockAt(item.endSecond)}</td></tr>)}
-    </tbody></table></div>
+    </tbody></table></div>}
     {schedule.isFallback && <div className="saved-fallback">Grade de {formatDate(schedule.sourceDate)} aplicada como fallback para esta data.</div>}
   </section>;
 }
@@ -449,7 +449,7 @@ function ChannelsPage({ channels, form, setForm, onSubmit, busy }) {
   </>;
 }
 
-function exactSchedule(schedule) { return schedule && !schedule.offAir && !schedule.isFallback; }
+function exactSchedule(schedule) { return schedule && schedule.sourceDate && !schedule.isFallback; }
 
 function projectPlaylist(playlist) {
   const total = playlist.reduce((sum, item) => sum + (Number(item.durationSeconds) || 0), 0);

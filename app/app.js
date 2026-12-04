@@ -10,6 +10,7 @@
   var favorites = null, favoritesOnly = storageRead('sintonia.favoritesOnly') === 'true';
   var activeScheduleDate = '', lastObservedDate = '', channelLoadKey = '', channelLoadToken = 0, refreshInFlight = false, initializing = false;
   var retryAction = null;
+  var replacingSlot = null;
   var settings = document.getElementById('settings'), exitDialog = document.getElementById('exit-dialog');
   var channelDialog = document.getElementById('channel-entry-dialog');
   var detailsDialog = document.getElementById('video-details'), detailsRequest = 0, detailsAbort = null;
@@ -60,7 +61,11 @@
       } else if (state === 'autoplay-blocked') { el('player-message').hidden = true; text('channel-description', 'Selecione Reproduzir para ativar o vídeo e o som.'); }
       if (activeSlot) updatePanel();
     },
-    error: function (detail) {
+    error: function (detail, code, slot) {
+      if ((code === 101 || code === 150) && slot && activeSlot === slot) {
+        replaceBlockedVideo(slot, code, detail);
+        return;
+      }
       playbackState = 'error';
       view.setPlaying(false); view.guide();
       el('media-host').hidden = true;
@@ -68,6 +73,38 @@
     },
     ended: advanceAfterEnded
   });
+  function replaceBlockedVideo(slot, code, detail) {
+    var channel = activeChannel;
+    replacingSlot = slot;
+    player.dispose();
+    playbackState = 'loading';
+    view.setPlaying(false);
+    view.guide();
+    el('media-host').hidden = true;
+    message('Atualizando a programação', 'O YouTube bloqueou este vídeo. Buscando outra atração do canal…', false);
+    var controller = new AbortController();
+    var timeout = setTimeout(function () { controller.abort(); }, 10000);
+    fetch('/api/videos/' + encodeURIComponent(slot.episode.videoId) + '/embed-block', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: code }),
+      signal: controller.signal
+    }).then(function (response) {
+      if (!response.ok) throw new Error('VIDEO_BLOCK_NOT_SAVED');
+      return program.refreshAfterBlock(channel.id, program.currentDate(Date.now()), slot.episode.videoId);
+    }).then(function () {
+      if (replacingSlot === slot) replacingSlot = null;
+      if (activeChannel === channel && activeSlot === slot) tune(channel, true);
+      else drawGuide();
+    }).catch(function () {
+      if (replacingSlot === slot) replacingSlot = null;
+      if (activeChannel !== channel || activeSlot !== slot) return;
+      playbackState = 'error';
+      message('Não foi possível atualizar a programação', detail, true, function () {
+        replaceBlockedVideo(slot, code, detail);
+      });
+    }).finally(function () { clearTimeout(timeout); });
+  }
   function updateIdleHint() { text('idle-hint', view.idleMs ? 'Só vídeo após ' + view.idleMs / 1000 + ' s sem interação' : 'Só vídeo pelo botão Tela cheia'); }
   function updatePlayButton() {
     var playing = player.playing;
@@ -203,20 +240,27 @@
     }).catch(showBackendError);
   }
   function setOffAir(channel, date) {
+    var schedule = program.getSchedule(channel.id, date);
+    var blocked = schedule && schedule.offAirReason === 'VIDEO_NOT_EMBEDDABLE';
+    var detail = blocked
+      ? 'O YouTube bloqueou a reprodução incorporada de todos os vídeos disponíveis nesta grade.'
+      : 'Não há programação salva para hoje nem histórico anterior.';
     activeChannel = channel; activeSlot = null; activeScheduleDate = date;
     showChannelInfo(channel);
     paused = false; timeshift = false; playbackState = 'off-air';
     player.pause(); paused = false; view.setPlaying(false); view.guide(); el('media-host').hidden = true;
     text('channel-number', 'CH ' + channel.number); text('channel-name', channel.name);
-    text('episode-title', 'Sem programação'); text('episode-author', ''); text('channel-description', 'Este canal não tem uma grade salva para esta data ou para uma data anterior.');
+    text('episode-title', 'Sem programação'); text('episode-author', ''); text('channel-description', detail);
     text('episode-time', ''); text('remaining', ''); text('next-title', 'Canal fora do ar'); text('next-time', '');
     el('progress-fill').style.width = '0%';
     el('favorite-button').setAttribute('data-favorite-id', channel.id); updateFavoriteButtons(); updatePlayButton(); updateLiveStatus(0);
-    message('Canal fora do ar', 'Não há programação salva para hoje nem histórico anterior. A TV não carregará uma grade futura ou de demonstração.', true, function () { refreshSchedules(true); });
+    message('Canal fora do ar', detail, true, function () { refreshSchedules(true); });
     drawGuide();
   }
   function tune(channel, force) {
     if (!channel) return;
+    if (activeChannel === channel && replacingSlot && activeSlot === replacingSlot) return;
+    var previousChannel = activeChannel;
     activeChannel = channel;
     if (channelInfoChannelId !== channel.id) showChannelInfo(channel);
     var now = Date.now(), date = program.currentDate(now);
@@ -236,8 +280,11 @@
       return;
     }
     var slot = program.resolve(channel.id, now);
-    if (!slot) { setOffAir(channel, date); return; }
-    var changed = !activeSlot || activeChannel.id !== channel.id || activeSlot.key !== slot.key;
+    if (!slot) {
+      if (force || previousChannel !== channel || playbackState !== 'off-air' || activeScheduleDate !== date) setOffAir(channel, date);
+      return;
+    }
+    var changed = !activeSlot || previousChannel !== channel || activeSlot.key !== slot.key;
     activeScheduleDate = date;
     if (changed || force) {
       paused = false; timeshift = false; activeSlot = slot;
@@ -723,8 +770,7 @@
   });
   document.addEventListener('visibilitychange', function () {
     view.setVisible(!document.hidden);
-    if (document.hidden) { player.pause(); }
-    else if (channels.length) refreshSchedules(true);
+    if (!document.hidden && channels.length) refreshSchedules(true);
   });
   window.addEventListener('offline', function () { view.setPlaying(false); view.guide(); message('Sem conexão', 'Verifique a internet da TV e tente novamente.', true); });
   window.addEventListener('online', function () { if (channels.length) refreshSchedules(true); else initialize(); });
