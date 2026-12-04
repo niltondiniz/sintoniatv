@@ -28,8 +28,8 @@ const DEFAULT_PORT = 3000;
 function createServer(options = {}) {
   const env = options.env || process.env;
   const aiConfig = options.aiConfig || createAIConfig(env);
-  const codespacesOrigin = getCodespacesOrigin(env);
-  const acceptsJson = request => hasJsonContentType(request) && hasCompatibleOrigin(request, codespacesOrigin);
+  const codespacesProxy = getCodespacesProxy(env);
+  const acceptsJson = request => hasJsonContentType(request) && hasCompatibleOrigin(request, codespacesProxy);
   const youtubeApiKey = options.key ?? aiConfig.youtubeApiKey;
   const metadata = createMetadataService({
     key: youtubeApiKey,
@@ -366,20 +366,25 @@ function hasJsonContentType(request) {
   return /^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '');
 }
 
-function getCodespacesOrigin(env) {
+function getCodespacesProxy(env) {
   const { CODESPACES, CODESPACE_NAME, GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN } = env;
   const port = Number(env.TV_PORT || DEFAULT_PORT);
   if (CODESPACES !== 'true' || !CODESPACE_NAME || !GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN ||
       !Number.isInteger(port) || port < 1 || port > 65535) return null;
-  // The browser sees HTTPS. The tunnel can connect to Node over HTTP.
-  return `https://${CODESPACE_NAME}-${port}.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}`;
+  const host = `${CODESPACE_NAME}-${port}.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}`;
+  return { host, publicOrigin: `https://${host}`, localOrigin: `http://localhost:${port}` };
 }
 
-function hasCompatibleOrigin(request, codespacesOrigin) {
-  const { origin, host } = request.headers;
+function hasCompatibleOrigin(request, codespacesProxy) {
+  const { origin, host, referer, 'sec-fetch-site': fetchSite } = request.headers;
   if (!origin || !host) return false;
   const protocol = request.socket.encrypted ? 'https:' : 'http:';
-  return origin === `${protocol}//${host}` || origin === codespacesOrigin;
+  if (origin === `${protocol}//${host}` || origin === codespacesProxy?.publicOrigin) return true;
+
+  // Codespaces can rewrite Origin to localhost while preserving Host and Referer.
+  if (!codespacesProxy || host !== codespacesProxy.host || origin !== codespacesProxy.localOrigin ||
+      (fetchSite && fetchSite !== 'same-origin')) return false;
+  return URL.parse(referer || '')?.origin === codespacesProxy.publicOrigin;
 }
 
 function readJson(request) {
