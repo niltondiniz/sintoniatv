@@ -12,7 +12,7 @@ const MAX_SELECTION_CANDIDATES = 400;
  */
 function selectSchedule(candidates, { constraints = {}, preferences = [] } = {}) {
   if (!Array.isArray(candidates) || candidates.length === 0) {
-    throw insufficient('Não há candidatos suficientes para montar uma programação de 24 horas.');
+    throw insufficient('Não há vídeos disponíveis para montar a programação.');
   }
   if (candidates.length > MAX_SELECTION_CANDIDATES) {
     throw new GenerationError(422, 'TOO_MANY_CANDIDATES', `A seleção aceita no máximo ${MAX_SELECTION_CANDIDATES} candidatos.`);
@@ -39,7 +39,7 @@ function selectSchedule(candidates, { constraints = {}, preferences = [] } = {})
 
   const picked = chooseSubset(eligible);
   if (!picked) {
-    throw insufficient('Os vídeos que atendem às restrições não somam entre 85.800 e 87.000 segundos sem repetição na lista-base.');
+    throw insufficient('Nenhum vídeo elegível cabe na lista-base de até 87.000 segundos.');
   }
 
   const ordered = picked
@@ -70,7 +70,7 @@ function selectSchedule(candidates, { constraints = {}, preferences = [] } = {})
       ? { type:'cut', seconds:normalized.baseDurationSeconds - DAY_SECONDS }
       : { type:'none', seconds:0 };
   const warnings = [];
-  if (adjustment.type === 'repeat') warnings.push(`O último vídeo será repetido por ${adjustment.seconds} segundos para completar o dia.`);
+  if (adjustment.type === 'repeat') warnings.push(`A lista de vídeos será repetida em sequência até completar o dia; a última exibição termina às 00:00.`);
   if (adjustment.type === 'cut') warnings.push(`A programação será cortada em ${DAY_SECONDS} segundos, removendo ${adjustment.seconds} segundos finais.`);
   if (hasSubjectiveConstraints(constraints, preferences)) {
     warnings.push('Idioma, nível, temas e preferências foram avaliados somente pelos metadados; não houve análise integral dos vídeos.');

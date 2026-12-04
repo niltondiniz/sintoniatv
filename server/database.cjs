@@ -76,7 +76,21 @@ const MIGRATIONS = [
      video_id TEXT PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
      expires_at INTEGER NOT NULL
    );
-   CREATE INDEX schedule_items_video_id_idx ON schedule_items(video_id);`
+   CREATE INDEX schedule_items_video_id_idx ON schedule_items(video_id);`,
+  `CREATE TABLE schedules_new (
+     id TEXT PRIMARY KEY,
+     channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE RESTRICT,
+     date TEXT NOT NULL,
+     base_duration_seconds INTEGER NOT NULL CHECK (base_duration_seconds BETWEEN 1 AND 87000),
+     created_at TEXT NOT NULL,
+     is_demo INTEGER NOT NULL DEFAULT 0 CHECK (is_demo IN (0, 1)),
+     UNIQUE (channel_id, date)
+   );
+   INSERT INTO schedules_new (id, channel_id, date, base_duration_seconds, created_at, is_demo)
+     SELECT id, channel_id, date, base_duration_seconds, created_at, is_demo FROM schedules;
+   DROP TABLE schedules;
+   ALTER TABLE schedules_new RENAME TO schedules;
+   CREATE INDEX schedules_channel_date_idx ON schedules(channel_id, date DESC);`
 ];
 
 function createDatabase(options = {}) {
@@ -93,14 +107,22 @@ function migrate(db) {
   const current = db.prepare('PRAGMA user_version').get().user_version;
   if (current > MIGRATIONS.length) throw new Error(`Versão de banco não suportada: ${current}`);
   for (let version = current; version < MIGRATIONS.length; version += 1) {
+    // SQLite precisa reconstruir a tabela para alterar o CHECK; as referências são verificadas antes do commit.
+    const rebuildingSchedules = version === 5;
+    if (rebuildingSchedules) db.exec('PRAGMA foreign_keys = OFF');
     db.exec('BEGIN IMMEDIATE');
     try {
       db.exec(MIGRATIONS[version]);
+      if (rebuildingSchedules && db.prepare('PRAGMA foreign_key_check').get()) {
+        throw new Error('A migração da programação encontrou referências inválidas.');
+      }
       db.exec(`PRAGMA user_version = ${version + 1}`);
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
+    } finally {
+      if (rebuildingSchedules) db.exec('PRAGMA foreign_keys = ON');
     }
   }
 }
