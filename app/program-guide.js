@@ -25,8 +25,9 @@
       var key = cacheKey(channelId, date);
       if (pending[key]) return pending[key];
       if (!force && schedules[key]) return Promise.resolve(schedules[key]);
-      var requestStarted = now();
-      pending[key] = fetcher('/api/channels/' + encodeURIComponent(channelId) + '/schedule?date=' + encodeURIComponent(date))
+      var controller = new AbortController();
+      var timeout = setTimeout(function () { controller.abort(); }, 10000);
+      pending[key] = fetcher('/api/channels/' + encodeURIComponent(channelId) + '/schedule?date=' + encodeURIComponent(date), { signal: controller.signal })
         .then(function (response) {
           if (!response.ok) return response.json().catch(function () { return {}; }).then(function (body) {
             var error = body.error || {};
@@ -44,7 +45,7 @@
         }).catch(function (error) {
           delete schedules[key];
           throw error;
-        }).finally(function () { delete pending[key]; });
+        }).finally(function () { clearTimeout(timeout); delete pending[key]; });
       return pending[key];
     }
 
@@ -68,6 +69,21 @@
       return Promise.all(channels.map(function (channel) {
         return loadSchedule(channel.id, date, true);
       }));
+    }
+
+    function refreshAfterBlock(channelId, date, videoId) {
+      // Loads started before the report may still return the old schedule.
+      return Promise.allSettled(Object.values(pending)).then(function () {
+        var activeKey = cacheKey(channelId, date);
+        var affected = Object.keys(schedules).filter(function (key) {
+          return key !== activeKey && schedules[key].items.some(function (item) { return item.videoId === videoId; });
+        });
+        var refreshes = affected.map(function (key) {
+          var schedule = schedules[key];
+          return loadSchedule(schedule.channelId, schedule.requestedDate, true);
+        });
+        return Promise.all([loadSchedule(channelId, date, true), Promise.allSettled(refreshes)]);
+      });
     }
 
     function hasSchedule(channelId, date) {
@@ -116,6 +132,7 @@
       loadSchedule: loadSchedule,
       ensureWindow: ensureWindow,
       refreshDate: refreshDate,
+      refreshAfterBlock: refreshAfterBlock,
       hasSchedule: hasSchedule,
       getSchedule: getSchedule,
       resolve: resolve,
@@ -145,7 +162,7 @@
       offset: Math.max(0, (correctedNow - (dayStart + item.startSecond * 1000)) / 1000),
       start: start,
       end: end,
-      key: channelId + ':' + data.requestedDate + ':' + item.position
+      key: channelId + ':' + data.requestedDate + ':' + item.startSecond + ':' + item.endSecond + ':' + item.videoId
     };
   }
 

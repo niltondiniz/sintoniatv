@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const { normalizeSchedule } = require('./schedule-normalization.cjs');
 const { dayBounds, parseDate, TIME_ZONE } = require('./dates.cjs');
+const { isEmbedBlocked } = require('./video-embed-blocks.cjs');
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
@@ -22,6 +23,7 @@ async function saveSchedule(db, { channelId, date, videoIds, metadata, now = Dat
   }
   const channel = db.prepare('SELECT id FROM channels WHERE id = ?').get(channelId);
   if (!channel) throw new ScheduleError(404, 'CHANNEL_NOT_FOUND', 'Canal não encontrado.');
+  rejectBlockedVideos(db, videoIds, now());
   if (generationId !== null) {
     if (typeof generationId !== 'string' || !/^[0-9a-f-]{36}$/i.test(generationId)) {
       throw new ScheduleError(400, 'INVALID_GENERATION_ID', 'A geração associada é inválida.');
@@ -92,6 +94,7 @@ async function saveSchedule(db, { channelId, date, videoIds, metadata, now = Dat
 
   db.exec('BEGIN IMMEDIATE');
   try {
+    rejectBlockedVideos(db, videoIds, now());
     const putVideo = db.prepare(`INSERT INTO videos (id, title, author, description, duration_seconds, checked_at)
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET title = excluded.title, author = excluded.author,
@@ -136,7 +139,8 @@ function getEffectiveSchedule(db, { channelId, date, now = Date.now }) {
   const channel = db.prepare('SELECT id FROM channels WHERE id = ?').get(channelId);
   if (!channel) throw new ScheduleError(404, 'CHANNEL_NOT_FOUND', 'Canal não encontrado.');
 
-  const serverNow = new Date(now()).toISOString();
+  const timestamp = now();
+  const serverNow = new Date(timestamp).toISOString();
   const saved = db.prepare(`SELECT id, date, base_duration_seconds, is_demo
     FROM schedules WHERE channel_id = ? AND date <= ? ORDER BY date DESC LIMIT 1`).get(channelId, date);
   const common = {
@@ -149,18 +153,21 @@ function getEffectiveSchedule(db, { channelId, date, now = Date.now }) {
   };
   if (!saved) return { ...common, sourceDate: null, isFallback: false, offAir: true, isDemo: false, items: [] };
 
-  const rows = db.prepare(`SELECT position, video_id, title, author, description, source_duration_seconds,
-      start_second, end_second, is_repeat
-    FROM schedule_items WHERE schedule_id = ? ORDER BY position ASC`).all(saved.id);
+  const rows = db.prepare(`SELECT item.*, block.video_id IS NOT NULL AS embed_blocked
+    FROM schedule_items AS item LEFT JOIN video_embed_blocks AS block
+      ON block.video_id = item.video_id AND block.expires_at > ?
+    WHERE item.schedule_id = ? ORDER BY item.position ASC`).all(timestamp, saved.id);
+  const effectiveRows = replaceBlockedSlots(rows);
   return {
     ...common,
     sourceDate: saved.date,
     isFallback: saved.date !== date,
-    offAir: false,
+    offAir: effectiveRows.length === 0,
+    ...(rows.length && !effectiveRows.length ? { offAirReason: 'VIDEO_NOT_EMBEDDABLE' } : {}),
     isDemo: saved.is_demo === 1,
     baseDurationSeconds: saved.base_duration_seconds,
-    items: rows.map(row => ({
-      position: row.position,
+    items: effectiveRows.map((row, position) => ({
+      position,
       videoId: row.video_id,
       title: row.title,
       author: row.author,
@@ -171,6 +178,39 @@ function getEffectiveSchedule(db, { channelId, date, now = Date.now }) {
       isRepeat: row.is_repeat === 1
     }))
   };
+}
+
+function rejectBlockedVideos(db, videoIds, timestamp) {
+  const blocked = videoIds.find(videoId => isEmbedBlocked(db, videoId, timestamp));
+  if (blocked) {
+    throw new ScheduleError(422, 'VIDEO_NOT_EMBEDDABLE', `O YouTube bloqueou o vídeo ${blocked} no player. Remova-o da grade.`);
+  }
+}
+
+function replaceBlockedSlots(rows) {
+  if (!rows.some(row => row.embed_blocked)) return rows;
+  let replacement = null;
+  for (const row of rows) {
+    if (!row.embed_blocked && (!replacement || row.source_duration_seconds > replacement.source_duration_seconds)) {
+      replacement = row;
+    }
+  }
+  if (!replacement) return [];
+
+  // Reaproveita uma atração do canal sem mudar o horário dos outros programas.
+  return rows.flatMap(row => {
+    if (!row.embed_blocked) return [row];
+    const slots = [];
+    for (let start = row.start_second; start < row.end_second; start += replacement.source_duration_seconds) {
+      slots.push({
+        ...replacement,
+        start_second: start,
+        end_second: Math.min(row.end_second, start + replacement.source_duration_seconds),
+        is_repeat: 1
+      });
+    }
+    return slots;
+  });
 }
 
 function isScheduleConflict(error) {

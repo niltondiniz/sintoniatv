@@ -34,10 +34,13 @@ test('migração aditiva preserva canais e grades de um banco da etapa 1', () =>
     db.prepare(`INSERT INTO videos (id, title, duration_seconds, checked_at) VALUES ('abcdefghijk', 'Vídeo legado', 86400, '2026-12-03T00:00:00Z')`).run();
     db.prepare(`INSERT INTO schedules (id, channel_id, date, base_duration_seconds, created_at, is_demo)
       VALUES ('legacy-schedule', 'channel-a', '2026-12-03', 86400, '2026-12-03T00:00:00Z', 0)`).run();
-    db.exec('DROP INDEX ai_generations_channel_date_idx; DROP INDEX ai_generations_single_active_idx; DROP TABLE ai_generations; PRAGMA user_version = 2;');
+    db.exec(`DROP TABLE video_embed_blocks;
+      DROP INDEX schedule_items_video_id_idx;
+      DROP TABLE ai_generations;
+      PRAGMA user_version = 2;`);
     db.close();
     db = createDatabase({ filename });
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 5);
     assert.equal(db.prepare('SELECT name FROM channels WHERE id = ?').get('channel-a').name, 'Canal A');
     assert.equal(db.prepare('SELECT id FROM schedules WHERE id = ?').get('legacy-schedule').id, 'legacy-schedule');
     assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ai_generations'").get().name, 'ai_generations');
@@ -158,18 +161,19 @@ test('programação manual continua salvável usando somente YouTube', async () 
 
 test('API busca direto no YouTube, exige sessão, recupera prévia e associa a grade', async t => {
   const db = fixture();
+  const videoIds = Array.from({ length: 8 }, (_, index) => `abcdefghij${index}`);
   const server = createServer({
     db,
     aiConfig:config,
     aiClients:{
       youtube:{
-        searchVideos:async query => { assert.equal(query, 'Inglês'); return ['abcdefghijk']; },
-        getVideos:async ids => ids.map(videoId => ({ videoId, title:'Vídeo sugerido', channelTitle:'Origem', description:'', durationSeconds:86400, isEmbeddable:true, privacyStatus:'public' }))
+        searchVideos:async query => { assert.equal(query, 'Inglês'); return videoIds; },
+        getVideos:async ids => ids.map(videoId => ({ videoId, title:'Vídeo sugerido', channelTitle:'Origem', description:'', durationSeconds:10800, isEmbeddable:true, privacyStatus:'public' }))
       }
     },
     fetcher:async url => {
-      const id = new URL(url).searchParams.get('id');
-      return { ok:true, json:async()=>({items:[{id,snippet:{title:'Vídeo sugerido',channelTitle:'Origem'},contentDetails:{duration:'PT24H'},status:{embeddable:true}}]}) };
+      const ids = new URL(url).searchParams.get('id').split(',');
+      return { ok:true, json:async()=>({items:ids.map(id => ({id,snippet:{title:'Vídeo sugerido',channelTitle:'Origem'},contentDetails:{duration:'PT3H'},status:{embeddable:true}}))}) };
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -201,9 +205,9 @@ test('API busca direto no YouTube, exige sessão, recupera prévia e associa a g
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   assert.equal(current.status, 'ready');
-  assert.deepEqual(current.result.videoIds, ['abcdefghijk']);
-  assert.equal(current.result.videos[0].url, 'https://www.youtube.com/watch?v=abcdefghijk');
-  assert.equal(current.result.videos[0].durationSeconds, 86400);
+  assert.deepEqual(current.result.videoIds, videoIds);
+  assert.equal(current.result.videos[0].url, `https://www.youtube.com/watch?v=${videoIds[0]}`);
+  assert.equal(current.result.videos[0].durationSeconds, 10800);
   assert.equal(current.usage.youtube.searchRequests, 1);
   assert.equal(Object.hasOwn(current.usage, 'openai'), false);
 
@@ -213,9 +217,15 @@ test('API busca direto no YouTube, exige sessão, recupera prévia e associa a g
   assert.equal(save.status, 201);
   const saved = (await save.json()).schedule;
   assert.equal(db.prepare('SELECT schedule_id FROM ai_generations WHERE id = ?').get(firstId).schedule_id, saved.id);
+  const report = await fetch(`${base}/api/videos/${videoIds[0]}/embed-block`, {
+    method:'POST', headers, body:JSON.stringify({ code:150 })
+  });
+  assert.equal(report.status, 204);
   const repeatedAfterSave = await fetch(base + '/api/admin/ai/generations', { method:'POST', headers, body:JSON.stringify(payload) });
   assert.equal(repeatedAfterSave.status, 200);
-  assert.equal((await repeatedAfterSave.json()).generation.id, firstId);
+  const repeatedGeneration = (await repeatedAfterSave.json()).generation;
+  assert.equal(repeatedGeneration.id, firstId);
+  assert.deepEqual(repeatedGeneration.result.videoIds, videoIds.slice(1));
 
   const forbiddenRead = await fetch(`${base}/api/admin/ai/generations/${firstId}`);
   assert.equal(forbiddenRead.status, 401);

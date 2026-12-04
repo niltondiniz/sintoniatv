@@ -77,6 +77,51 @@ function postSchedule(base, cookie, channelId, body) {
   });
 }
 
+test('bloqueio do iframe substitui a atração, impede novas inclusões e expira', async t => {
+  let now = Date.parse('2026-12-04T15:00:00Z');
+  const provider = createMetadataFixture({ [A]: 50000, [B]: 36400 });
+  const { base, db } = await startServer(t, { fetcher: provider.fetcher, now: () => now });
+  const cookie = await adminCookie(base);
+  const channel = await createChannel(base, cookie);
+  const date = '2026-12-04';
+  const saved = await postSchedule(base, cookie, channel, { date, videoIds: [A, B] });
+  assert.equal(saved.status, 201);
+
+  const report = (videoId, code, origin = base) => fetch(`${base}/api/videos/${videoId}/embed-block`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin },
+    body: JSON.stringify({ code })
+  });
+  assert.equal((await report(A, 101, 'https://unrelated.example')).status, 403);
+  assert.equal((await report(A, 153)).status, 400);
+  assert.equal((await report('unscheduled', 101)).status, 404);
+  assert.equal((await report(A, 101)).status, 204);
+  assert.equal((await report(A, 150)).status, 204);
+
+  const scheduleUrl = `${base}/api/channels/${channel}/schedule?date=${date}`;
+  const effective = await (await fetch(scheduleUrl)).json();
+  assert.deepEqual(effective.items.map(item => [item.videoId, item.startSecond, item.endSecond]), [
+    [B, 0, 36400], [B, 36400, 50000], [B, 50000, 86400]
+  ]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM schedule_items WHERE video_id = ?').get(A).count, 1);
+  const rejected = await postSchedule(base, cookie, channel, { date: '2026-12-05', videoIds: [A, B] });
+  assert.equal((await rejected.json()).error.code, 'VIDEO_NOT_EMBEDDABLE');
+  const resolved = await fetch(base + '/api/admin/videos/resolve', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, Cookie: cookie },
+    body: JSON.stringify({ urls: [`https://youtu.be/${A}`] })
+  });
+  assert.equal((await resolved.json()).results[0].error.code, 'VIDEO_NOT_EMBEDDABLE');
+
+  assert.equal((await report(B, 150)).status, 204);
+  const offAir = await (await fetch(scheduleUrl)).json();
+  assert.equal(offAir.offAir, true);
+  assert.equal(offAir.offAirReason, 'VIDEO_NOT_EMBEDDABLE');
+  assert.deepEqual(offAir.items, []);
+
+  now += 7 * 24 * 60 * 60 * 1000;
+  const recovered = await (await fetch(scheduleUrl)).json();
+  assert.deepEqual(recovered.items.map(item => item.videoId), [A, B]);
+});
+
 test('salva grades verificadas, ignora durações do cliente e consulta fallback só para trás', async t => {
   let now = Date.parse('2026-12-04T15:00:00Z');
   const provider = createMetadataFixture();

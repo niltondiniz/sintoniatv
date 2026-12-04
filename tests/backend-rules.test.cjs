@@ -69,7 +69,7 @@ test('banco migra e mantém dados depois de fechar e reabrir', t => {
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
   const first = createDatabase({ filename });
-  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 5);
   first.prepare('INSERT INTO channels (id, number, name, created_at) VALUES (?, ?, ?, ?)')
     .run('persistente', 7, 'Canal Persistente', '2026-12-03T12:00:00Z');
   first.close();

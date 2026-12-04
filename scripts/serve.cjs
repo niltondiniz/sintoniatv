@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { createMetadataService } = require('./video-metadata.cjs');
 const { createDatabase, DEFAULT_DATABASE_PATH } = require('../server/database.cjs');
 const { saveSchedule, getEffectiveSchedule, ScheduleError } = require('../server/schedules.cjs');
+const { isEmbedBlocked, recordEmbedBlock } = require('../server/video-embed-blocks.cjs');
 const { createAIConfig } = require('../server/ai/config.cjs');
 const { createAIClients } = require('../server/ai/clients.cjs');
 const { createYouTubeAIClient } = require('./youtube-ai-client.cjs');
@@ -43,7 +44,8 @@ function createServer(options = {}) {
   const sessions = new Map();
   const generations = new GenerationRepository(db, { now });
   generations.interruptActive();
-  const generationRunner = createGenerationRunner({ repository:generations, clients:aiClients, config:aiConfig, now });
+  const isBlocked = videoId => isEmbedBlocked(db, videoId, now());
+  const generationRunner = createGenerationRunner({ repository:generations, clients:aiClients, config:aiConfig, now, isBlocked });
 
   const server = http.createServer(async (request, response) => {
     try {
@@ -63,6 +65,25 @@ function createServer(options = {}) {
         const payload = JSON.stringify({ ok:true });
         response.writeHead(200, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store', 'Access-Control-Allow-Origin':'*', 'Content-Length':Buffer.byteLength(payload) });
         response.end(request.method === 'HEAD' ? undefined : payload);
+        return;
+      }
+      const blockReport = pathname.match(/^\/api\/videos\/([A-Za-z0-9_-]{11})\/embed-block$/);
+      if (blockReport && request.method === 'POST') {
+        if (!hasJsonContentType(request) || !hasCompatibleOrigin(request)) {
+          sendJson(response, 403, apiError('REQUEST_REJECTED', 'Envie JSON pela mesma origem do servidor.'));
+          return;
+        }
+        const body = await readJson(request);
+        if (!body.ok || ![101, 150].includes(body.value.code)) {
+          sendJson(response, 400, apiError('INVALID_EMBED_ERROR', 'Informe um erro de incorporação do YouTube.'));
+          return;
+        }
+        if (!recordEmbedBlock(db, blockReport[1], now())) {
+          sendJson(response, 404, apiError('VIDEO_NOT_SCHEDULED', 'O vídeo não está cadastrado em uma grade.'));
+          return;
+        }
+        response.writeHead(204, { 'Cache-Control': 'no-store' });
+        response.end();
         return;
       }
       if (pathname.startsWith('/api/videos/') && ['GET', 'HEAD'].includes(request.method)) {
@@ -211,7 +232,7 @@ function createServer(options = {}) {
           const input = validateGenerationRequest(db, body.value, aiConfig, { checkConfiguration:false, checkSchedule:false });
           if (generations.findByIdempotencyKey(input.idempotencyKey)) {
             const repeated = generations.createOrReuse(input);
-            sendJson(response, 200, { generation:repeated.generation });
+            sendJson(response, 200, { generation: withoutBlockedVideos(repeated.generation, isBlocked) });
             return;
           }
           validateGenerationRequest(db, body.value, aiConfig);
@@ -231,7 +252,7 @@ function createServer(options = {}) {
         if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
         const generation = generations.findById(generationRoute[1]);
         if (!generation) { sendJson(response, 404, apiError('GENERATION_NOT_FOUND', 'Geração não encontrada.')); return; }
-        sendJson(response, 200, { generation });
+        sendJson(response, 200, { generation: withoutBlockedVideos(generation, isBlocked) });
         return;
       }
 
@@ -252,11 +273,14 @@ function createServer(options = {}) {
           const videoId = extractYouTubeId(url);
           if (!videoId) return { url, ok: false, error: { code: 'INVALID_VIDEO_URL', message: 'URL do YouTube inválida ou não suportada.' } };
           try {
+            if (isBlocked(videoId)) {
+              throw Object.assign(new Error('VIDEO_NOT_EMBEDDABLE'), { code: 'VIDEO_NOT_EMBEDDABLE' });
+            }
             const video = await metadata(videoId);
             if (!Number.isSafeInteger(video.durationSeconds) || video.durationSeconds <= 0) {
               throw Object.assign(new Error('VIDEO_DURATION_UNAVAILABLE'), { code: 'VIDEO_DURATION_UNAVAILABLE' });
             }
-            if (video.isEmbeddable === false) {
+            if (video.isEmbeddable === false || isBlocked(videoId)) {
               throw Object.assign(new Error('VIDEO_NOT_EMBEDDABLE'), { code: 'VIDEO_NOT_EMBEDDABLE' });
             }
             return { url, videoId, ok: true, video };
@@ -410,6 +434,27 @@ function videoErrorMessage(code) {
     VIDEO_NOT_EMBEDDABLE: 'O vídeo não permite reprodução incorporada.'
   };
   return messages[code] || 'Não foi possível resolver esta URL do YouTube.';
+}
+
+function withoutBlockedVideos(generation, isBlocked) {
+  const result = generation.result;
+  if (generation.status !== 'ready' || !Array.isArray(result?.videos)) return generation;
+  const videos = result.videos.filter(video => !isBlocked(video.videoId));
+  if (videos.length === result.videos.length) return generation;
+  return {
+    ...generation,
+    result: {
+      ...result,
+      videos,
+      videoIds: videos.map(video => video.videoId),
+      items: [],
+      baseDurationSeconds: videos.reduce((total, video) => total + video.durationSeconds, 0),
+      totalDurationSeconds: null,
+      adjustment: null,
+      summary: { ...result.summary, selectedCount: videos.length },
+      warnings: ['O YouTube bloqueou parte dos vídeos. Complete a lista antes de salvar.']
+    }
+  };
 }
 
 if (require.main === module) {
