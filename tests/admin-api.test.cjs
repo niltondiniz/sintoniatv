@@ -59,6 +59,35 @@ test('login, sessão, expiração e logout usam cookie HttpOnly e invalidam toke
   assert.equal((await fetch(base + '/api/admin/session', { headers: { Cookie: renewed.cookie } })).status, 401);
 });
 
+test('login e escrita aceitam a origem HTTPS da porta do Codespaces via HTTP', async t => {
+  const { base } = await startServer(t, {
+    env: {
+      CODESPACES: 'true',
+      CODESPACE_NAME: 'sintonia-preview',
+      GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN: 'app.github.dev',
+      TV_PORT: '4000'
+    }
+  });
+  const origin = 'https://sintonia-preview-4000.app.github.dev';
+  const credentials = { username: 'admin', password: 'admin' };
+  const loginUrl = base + '/api/admin/login';
+  const response = await fetch(loginUrl, jsonOptions(origin, credentials));
+  assert.equal(response.status, 200);
+  const cookie = response.headers.get('set-cookie').split(';', 1)[0];
+
+  const channel = await fetch(base + '/api/admin/channels', jsonOptions(origin, { number: 1, name: 'Teste' }, { Cookie: cookie }));
+  assert.equal(channel.status, 201);
+
+  for (const foreignOrigin of ['https://sintonia-preview-3000.app.github.dev', 'https://other-space-4000.app.github.dev']) {
+    const rejected = await fetch(loginUrl, jsonOptions(foreignOrigin, credentials, {
+      'X-Forwarded-Host': new URL(foreignOrigin).host,
+      'X-Forwarded-Proto': 'https'
+    }));
+    assert.equal(rejected.status, 403);
+    assert.equal((await rejected.json()).error.code, 'REQUEST_REJECTED');
+  }
+});
+
 test('escritas exigem sessão, JSON e origem compatível; listagem pública ordena canais', async t => {
   const { base } = await startServer(t);
   const noSession = await fetch(base + '/api/admin/channels', jsonOptions(base, { number: 4, name: 'Sem sessão' }));
