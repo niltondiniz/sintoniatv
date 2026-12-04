@@ -377,6 +377,11 @@ function getCodespacesProxy(env) {
 
 function hasCompatibleOrigin(request, codespacesProxy) {
   const { origin, host, referer, 'sec-fetch-site': fetchSite } = request.headers;
+  // The tunnel can rewrite or remove origin headers. A browser on a different
+  // origin needs a CORS preflight to set this header, and write routes deny it.
+  if (codespacesProxy && request.headers['x-sintonia-request'] === '1' &&
+      (!fetchSite || fetchSite === 'same-origin')) return true;
+
   if (!origin || !host) return false;
   const protocol = request.socket.encrypted ? 'https:' : 'http:';
   if (origin === `${protocol}//${host}` || origin === codespacesProxy?.publicOrigin) return true;
