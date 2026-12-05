@@ -83,7 +83,7 @@ test('banco migra e mantém dados depois de fechar e reabrir', t => {
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
   const first = createDatabase({ filename });
-  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 7);
   first.prepare('INSERT INTO channels (id, number, name, created_at) VALUES (?, ?, ?, ?)')
     .run('persistente', 7, 'Canal Persistente', '2026-12-03T12:00:00Z');
   first.close();
@@ -130,7 +130,7 @@ test('migração amplia a duração mínima sem perder grades e referências exi
 
   const db = createDatabase({ filename });
   t.after(() => db.close());
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
   assert.equal(db.prepare('SELECT base_duration_seconds, is_demo FROM schedules WHERE id = ?').get('grade').base_duration_seconds, 85800);
   assert.equal(db.prepare('SELECT schedule_id FROM schedule_items').get().schedule_id, 'grade');
   assert.equal(db.prepare('SELECT schedule_id FROM ai_generations').get().schedule_id, 'grade');

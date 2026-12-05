@@ -27,6 +27,12 @@ async function collectYouTubeCandidates(youtube, { queries, constraints = {}, li
         maxResults:Math.min(50, remaining),
         relevanceLanguage:query.language,
         videoDuration:durationSearchFilter(constraints),
+        ...(query.channelId ? { channelId:query.channelId } : {}),
+        ...(query.publishedAfter ? { publishedAfter:query.publishedAfter } : {}),
+        ...(query.publishedBefore ? { publishedBefore:query.publishedBefore } : {}),
+        ...(query.order ? { order:query.order } : {}),
+        ...(query.videoCaption ? { videoCaption:query.videoCaption } : {}),
+        ...(query.videoDefinition ? { videoDefinition:query.videoDefinition } : {}),
         ...(pageToken ? { pageToken } : {})
       };
       usage.searchRequests++;
@@ -72,6 +78,8 @@ async function collectYouTubeCandidates(youtube, { queries, constraints = {}, li
       url:`https://www.youtube.com/watch?v=${id}`,
       duration:video.duration || null,
       durationSeconds:video.durationSeconds,
+      hasCaptions:Boolean(video.hasCaptions),
+      definition:video.definition || null,
       isEmbeddable:video.isEmbeddable,
       privacyStatus:video.privacyStatus || null,
       isLive:Boolean(video.isLive),
@@ -86,6 +94,16 @@ async function collectYouTubeCandidates(youtube, { queries, constraints = {}, li
 function isEligible(video, constraints) {
   if (!Number.isSafeInteger(video.durationSeconds) || video.durationSeconds <= 0) return false;
   if (video.isEmbeddable !== true || video.privacyStatus !== 'public' || video.isLive) return false;
+  const searchFilters = constraints.searchFilters || {};
+  if (searchFilters.channelId && video.channelId !== searchFilters.channelId) return false;
+  if (searchFilters.publishedAfter || searchFilters.publishedBefore) {
+    const publishedAt = Date.parse(video.publishedAt || '');
+    if (!Number.isFinite(publishedAt)) return false;
+    if (searchFilters.publishedAfter && publishedAt < Date.parse(searchFilters.publishedAfter)) return false;
+    if (searchFilters.publishedBefore && publishedAt > Date.parse(searchFilters.publishedBefore)) return false;
+  }
+  if (searchFilters.videoCaption === 'closedCaption' && video.hasCaptions !== true) return false;
+  if (searchFilters.videoDefinition === 'high' && video.definition !== 'hd') return false;
   const language = constraints.languageCode;
   if (language && (!video.defaultAudioLanguage || video.defaultAudioLanguage.toLowerCase().split('-')[0] !== language.toLowerCase().split('-')[0])) return false;
   if (!availableInBrazil(video.regionRestriction)) return false;
@@ -105,10 +123,14 @@ function availableInBrazil(restriction) {
 
 function normalizeQuery(value, constraints) {
   const text = typeof value === 'string' ? value.trim() : value && typeof value.query === 'string' ? value.query.trim() : '';
-  if (!text) return null;
+  if (!text && !(value && typeof value === 'object' && value.channelId)) return null;
   const language = value && typeof value === 'object' ? value.language || value.relevanceLanguage : null;
   const constraintLanguage = constraints.languageCode || constraints.language;
-  return { text, language:isLanguageCode(language) ? language : isLanguageCode(constraintLanguage) ? constraintLanguage : undefined };
+  return { text, language:isLanguageCode(language) ? language : isLanguageCode(constraintLanguage) ? constraintLanguage : undefined,
+    ...(value && typeof value === 'object' ? {
+      channelId:value.channelId, publishedAfter:value.publishedAfter, publishedBefore:value.publishedBefore,
+      order:value.order, videoCaption:value.videoCaption, videoDefinition:value.videoDefinition
+    } : {}) };
 }
 
 function durationSearchFilter(constraints) {

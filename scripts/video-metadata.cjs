@@ -105,6 +105,8 @@ function normalizeVideo(item, now) {
     viewCount: /^\d+$/.test(String(stats.viewCount)) ? String(stats.viewCount) : null,
     duration: contentDetails.duration || null,
     durationSeconds: durationInSeconds(contentDetails.duration),
+    hasCaptions: contentDetails.caption === 'true',
+    definition: contentDetails.definition || null,
     isEmbeddable: typeof status.embeddable === 'boolean' ? status.embeddable : null,
     privacyStatus: status.privacyStatus || null,
     isLive: snippet.liveBroadcastContent === 'live',

@@ -7,6 +7,7 @@ const { createDatabase } = require('../server/database.cjs');
 const { GenerationRepository } = require('../server/ai/generations.cjs');
 const { validateGenerationRequest } = require('../server/ai/generation-requests.cjs');
 const { createAIConfig } = require('../server/ai/config.cjs');
+const { createGenerationRunner } = require('../server/ai/generation-runner.cjs');
 const { createServer } = require('../scripts/serve.cjs');
 
 function fixture() {
@@ -40,7 +41,7 @@ test('migração aditiva preserva canais e grades de um banco da etapa 1', () =>
       PRAGMA user_version = 2;`);
     db.close();
     db = createDatabase({ filename });
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
     assert.equal(db.prepare('SELECT name FROM channels WHERE id = ?').get('channel-a').name, 'Canal A');
     assert.equal(db.prepare('SELECT id FROM schedules WHERE id = ?').get('legacy-schedule').id, 'legacy-schedule');
     assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='ai_generations'").get().name, 'ai_generations');
@@ -60,6 +61,64 @@ test('repositório cria estado queued e repete idempotentemente a mesma solicita
     assert.equal(repeated.reused, true);
     assert.equal(repeated.generation.id, created.generation.id);
     assert.throws(() => repository.createOrReuse(request({ prompt:'Outro prompt' })), error => error.code === 'IDEMPOTENCY_KEY_CONFLICT');
+  } finally { db.close(); }
+});
+
+test('filtros de busca são validados, persistidos e entram na idempotência', () => {
+  const db = fixture();
+  try {
+    const input = request({ prompt:'', searchFilters:{
+      channel:'https://www.youtube.com/@peppapig/', publishedAfter:'2026-01-01', publishedBefore:'2026-01-31',
+      order:'viewCount', captions:true, hd:true
+    } });
+    const validated = validateGenerationRequest(db, input, config);
+    assert.deepEqual(validated.searchFilters, { channel:'@peppapig', publishedAfter:'2026-01-01', publishedBefore:'2026-01-31', order:'viewCount', captions:true, hd:true });
+    assert.equal(validateGenerationRequest(db, request({ prompt:undefined, searchFilters:{ channel:'@peppapig' } }), config).prompt, '');
+    const repository = new GenerationRepository(db);
+    const generation = repository.createOrReuse(validated).generation;
+    assert.deepEqual(repository.findById(generation.id).searchFilters, validated.searchFilters);
+    assert.throws(() => repository.createOrReuse({ ...validated, searchFilters:{ ...validated.searchFilters, captions:false } }), error => error.code === 'IDEMPOTENCY_KEY_CONFLICT');
+    for (const [filters, code] of [
+      [{ channel:'https://youtube.com/c/nao-suportado' }, 'INVALID_YOUTUBE_CHANNEL'],
+      [{ publishedAfter:'2026-02-30' }, 'INVALID_PUBLICATION_DATE'],
+      [{ publishedAfter:'2026-02-01', publishedBefore:'2026-01-01' }, 'INVALID_PUBLICATION_DATE'],
+      [{ order:'popular' }, 'INVALID_SEARCH_ORDER'],
+      [{ captions:'true' }, 'INVALID_SEARCH_FILTERS']
+    ]) assert.throws(() => validateGenerationRequest(db, request({ searchFilters:filters }), config), error => error.code === code);
+  } finally { db.close(); }
+});
+
+test('geração por @canal sem texto transmite os cinco filtros ao YouTube', async () => {
+  const db = fixture();
+  try {
+    const channelId = 'UC' + 'a'.repeat(22);
+    const input = validateGenerationRequest(db, request({ prompt:'', searchFilters:{
+      channel:'@peppapig', publishedAfter:'2026-01-01', publishedBefore:'2026-01-31', order:'date', captions:true, hd:true
+    } }), config);
+    const repository = new GenerationRepository(db);
+    const generation = repository.createOrReuse(input).generation;
+    let searched = false;
+    const runner = createGenerationRunner({ repository, config, clients:{ youtube:{
+      async resolveChannelHandle(handle) { assert.equal(handle, '@peppapig'); return channelId; },
+      async searchVideos(query, options) {
+        searched = true;
+        assert.equal(query, '');
+        assert.equal(options.channelId, channelId);
+        assert.equal(options.publishedAfter, '2026-01-01T03:00:00Z');
+        assert.equal(options.publishedBefore, '2026-02-01T02:59:59.999Z');
+        assert.equal(options.order, 'date');
+        assert.equal(options.videoCaption, 'closedCaption');
+        assert.equal(options.videoDefinition, 'high');
+        return ['abcdefghijk'];
+      },
+      async getVideos() { return [{ videoId:'abcdefghijk', title:'Peppa', channelId, publishedAt:'2026-01-15T12:00:00Z', durationSeconds:1200, isEmbeddable:true, privacyStatus:'public', hasCaptions:true, definition:'hd' }]; }
+    } } });
+    await runner.run(generation.id);
+    const completed = repository.findById(generation.id);
+    assert.equal(searched, true);
+    assert.equal(completed.status, 'ready');
+    assert.equal(completed.usage.youtube.channelListRequests, 1);
+    assert.equal(completed.result.baseDurationSeconds, 1200);
   } finally { db.close(); }
 });
 

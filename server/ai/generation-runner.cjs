@@ -4,6 +4,7 @@ const { GenerationError } = require('./generations.cjs');
 const { collectYouTubeCandidates } = require('./youtube-candidates.cjs');
 const { selectSchedule } = require('./schedule-selection.cjs');
 const { buildYouTubeSearchPlan } = require('./youtube-search-plan.cjs');
+const { dayBounds } = require('../dates.cjs');
 
 const ENGINE = 'YouTube Data API v3 + seleção Node.js';
 
@@ -14,21 +15,39 @@ function createGenerationRunner({ repository, clients, config, now = Date.now, i
     const started = now();
     const deadline = started + config.limits.AI_JOB_TIMEOUT_SECONDS * 1000;
     const usage = {
-      youtube:{ searchRequests:0, videoListRequests:0, candidatesFound:0, candidatesVerified:0, candidatesApproved:0, candidatesRejected:0 },
+      youtube:{ searchRequests:0, videoListRequests:0, channelListRequests:0, candidatesFound:0, candidatesVerified:0, candidatesApproved:0, candidatesRejected:0 },
       durationMs:0, reason:null
     };
     let constraints = {};
     try {
-      const plan = buildYouTubeSearchPlan(generation.prompt, { languageCode:generation.languageCode });
+      const filters = generation.searchFilters || {};
+      let channelId = filters.channel || null;
+      if (channelId && channelId.startsWith('@')) {
+        if (typeof clients.youtube?.resolveChannelHandle !== 'function') {
+          throw new GenerationError(503, 'YOUTUBE_NOT_CONFIGURED', 'A consulta por @identificador não está disponível.');
+        }
+        usage.youtube.channelListRequests++;
+        channelId = await withTimeout(clients.youtube.resolveChannelHandle(channelId), remaining(deadline, now()));
+        if (!channelId) throw new GenerationError(422, 'YOUTUBE_CHANNEL_NOT_FOUND', 'Não foi encontrado um canal do YouTube com esse @identificador.');
+      }
+      const searchFilters = {
+        ...(channelId ? { channelId } : {}),
+        ...(filters.publishedAfter ? { publishedAfter:dayBounds(filters.publishedAfter).dayStart } : {}),
+        ...(filters.publishedBefore ? { publishedBefore:new Date(Date.parse(dayBounds(filters.publishedBefore).dayEnd) - 1).toISOString() } : {}),
+        ...(filters.order ? { order:filters.order } : {}),
+        ...(filters.captions ? { videoCaption:'closedCaption' } : {}),
+        ...(filters.hd ? { videoDefinition:'high' } : {})
+      };
+      const plan = buildYouTubeSearchPlan(generation.prompt, { languageCode:generation.languageCode, searchFilters });
       constraints = { ...plan.constraints, query:plan.queries[0].query };
       repository.setStage(id, 'searching', { constraints, usage, model:ENGINE });
 
       const found = await withTimeout(collectYouTubeCandidates(clients.youtube, {
         queries:plan.queries, constraints:plan.constraints, limits:config.limits, isBlocked
       }), remaining(deadline, now()));
-      usage.youtube = found.usage;
+      usage.youtube = { ...found.usage, channelListRequests:usage.youtube.channelListRequests };
       if (!found.candidates.length) {
-        throw new GenerationError(422, 'INSUFFICIENT_CANDIDATES', 'O YouTube não retornou vídeos disponíveis com duração compatível. Ajuste o prompt ou tente outra busca.');
+        throw new GenerationError(422, 'INSUFFICIENT_CANDIDATES', 'Nenhum vídeo atendeu aos filtros e critérios de reprodução. Ajuste a busca e tente novamente.');
       }
 
       repository.setStage(id, 'scheduling', { constraints, usage, model:ENGINE });
