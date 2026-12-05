@@ -90,7 +90,8 @@ const MIGRATIONS = [
      SELECT id, channel_id, date, base_duration_seconds, created_at, is_demo FROM schedules;
    DROP TABLE schedules;
    ALTER TABLE schedules_new RENAME TO schedules;
-   CREATE INDEX schedules_channel_date_idx ON schedules(channel_id, date DESC);`
+   CREATE INDEX schedules_channel_date_idx ON schedules(channel_id, date DESC);`,
+  `ALTER TABLE ai_generations ADD COLUMN search_filters_json TEXT;`
 ];
 
 function createDatabase(options = {}) {

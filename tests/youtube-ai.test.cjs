@@ -45,6 +45,28 @@ test('suporta páginas sucessivas da mesma consulta YouTube sem expor a chave', 
   assert.equal(results[0].videoId, id(3));
 });
 
+test('envia filtros avançados ao YouTube e resolve @identificador de canal', async () => {
+  const channelId = 'UC' + 'a'.repeat(22);
+  const requests = [];
+  const youtube = createYouTubeAIClient({ key:'test-secret', fetcher:async url => {
+    const requested = new URL(url);
+    requests.push(requested);
+    return { ok:true, json:async()=>requested.pathname.endsWith('/channels')
+      ? { items:[{ id:channelId }] } : { items:[] } };
+  } });
+  assert.equal(await youtube.resolveChannelHandle('@peppapig'), channelId);
+  await youtube.searchVideos('', {
+    channelId, publishedAfter:'2026-01-01T00:00:00Z', publishedBefore:'2026-01-31T23:59:59.999Z',
+    order:'viewCount', videoCaption:'closedCaption', videoDefinition:'high'
+  });
+  assert.equal(requests[0].searchParams.get('forHandle'), '@peppapig');
+  const search = requests[1].searchParams;
+  assert.equal(search.has('q'), false);
+  for (const [key, value] of Object.entries({ channelId, publishedAfter:'2026-01-01T00:00:00Z', publishedBefore:'2026-01-31T23:59:59.999Z', order:'viewCount', videoCaption:'closedCaption', videoDefinition:'high' })) {
+    assert.equal(search.get(key), value);
+  }
+});
+
 test('videos.list consulta IDs em lotes de até 50, preserva cache e omite IDs indisponíveis', async () => {
   const ids = Array.from({length:51}, (_,index)=>id(index));
   const batches = [];
@@ -182,4 +204,20 @@ test('duration search filter é aproximado e restrição de região sem dados n�
   assert.equal(availableInBrazil(null), true);
   assert.equal(availableInBrazil({allowed:[]}), false);
   assert.equal(availableInBrazil({blocked:['BR']}), false);
+});
+
+test('metadados confirmam canal, período, legendas e HD antes da seleção', () => {
+  const { isEligible } = require('../server/ai/youtube-candidates.cjs');
+  const channelId = 'UC' + 'a'.repeat(22);
+  const constraints = { minDurationSeconds:600, maxDurationSeconds:10800, searchFilters:{
+    channelId, publishedAfter:'2026-01-01T00:00:00Z', publishedBefore:'2026-01-31T23:59:59.999Z',
+    videoCaption:'closedCaption', videoDefinition:'high'
+  } };
+  const video = { videoId:id(1), durationSeconds:1200, isEmbeddable:true, privacyStatus:'public',
+    channelId, publishedAt:'2026-01-15T12:00:00Z', hasCaptions:true, definition:'hd' };
+  assert.equal(isEligible(video, constraints), true);
+  for (const change of [
+    { channelId:'outro' }, { publishedAt:'2025-12-31T23:59:59Z' }, { publishedAt:'2026-02-01T00:00:00Z' },
+    { hasCaptions:false }, { definition:'sd' }
+  ]) assert.equal(isEligible({ ...video, ...change }, constraints), false);
 });

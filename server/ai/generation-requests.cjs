@@ -17,14 +17,16 @@ function validateGenerationRequest(db, input, config, { checkConfiguration = tru
   try { parseDate(date); }
   catch { throw new GenerationError(400, 'INVALID_DATE', 'Informe uma data válida no formato YYYY-MM-DD.'); }
 
-  if (typeof input.prompt !== 'string' || !input.prompt.trim()) {
-    throw new GenerationError(400, 'EMPTY_PROMPT', 'Descreva o conteúdo desejado no prompt.');
+  const searchFilters = validateSearchFilters(input.searchFilters);
+  const prompt = input.prompt === undefined ? '' : input.prompt;
+  if (typeof prompt !== 'string' || (!prompt.trim() && !searchFilters.channel)) {
+    throw new GenerationError(400, 'EMPTY_PROMPT', 'Descreva o conteúdo desejado ou informe um canal do YouTube.');
   }
   const languageCode = input.languageCode === undefined || input.languageCode === 'any' ? null : input.languageCode;
   if (languageCode !== null && (typeof languageCode !== 'string' || !/^[a-z]{2}(?:-[A-Za-z0-9]{2,8})?$/.test(languageCode))) {
     throw new GenerationError(400, 'INVALID_LANGUAGE', 'Selecione um idioma válido para a busca.');
   }
-  if (Array.from(input.prompt).length > MAX_PROMPT_CHARACTERS) {
+  if (Array.from(prompt).length > MAX_PROMPT_CHARACTERS) {
     throw new GenerationError(400, 'PROMPT_TOO_LONG', `O prompt deve ter no máximo ${MAX_PROMPT_CHARACTERS} caracteres.`);
   }
 
@@ -46,7 +48,57 @@ function validateGenerationRequest(db, input, config, { checkConfiguration = tru
     const schedule = db.prepare('SELECT id FROM schedules WHERE channel_id = ? AND date = ?').get(channelId, date);
     if (schedule) throw new GenerationError(409, 'SCHEDULE_ALREADY_EXISTS', 'Já existe uma programação salva para esse canal e essa data.');
   }
-  return { channelId, date, prompt: input.prompt, ...(languageCode ? { languageCode } : {}), idempotencyKey };
+  return { channelId, date, prompt, ...(languageCode ? { languageCode } : {}),
+    ...(Object.keys(searchFilters).length ? { searchFilters } : {}), idempotencyKey };
 }
 
-module.exports = { validateGenerationRequest, MAX_PROMPT_CHARACTERS, MAX_IDEMPOTENCY_KEY_CHARACTERS };
+function validateSearchFilters(value) {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) throw new GenerationError(400, 'INVALID_SEARCH_FILTERS', 'Os filtros de busca são inválidos.');
+  const filters = {};
+  if (value.channel) {
+    if (typeof value.channel !== 'string') throw new GenerationError(400, 'INVALID_YOUTUBE_CHANNEL', 'Informe um canal válido do YouTube.');
+    const raw = value.channel.trim();
+    let channel = raw;
+    if (/^https?:\/\//i.test(raw)) {
+      let url;
+      try { url = new URL(raw); } catch {}
+      if (!url || !['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname.toLowerCase())) {
+        throw new GenerationError(400, 'INVALID_YOUTUBE_CHANNEL', 'Use o ID, @identificador ou link de um canal do YouTube.');
+      }
+      let path;
+      try { path = decodeURIComponent(url.pathname).replace(/\/$/, ''); }
+      catch { throw new GenerationError(400, 'INVALID_YOUTUBE_CHANNEL', 'Use o ID, @identificador ou link de um canal do YouTube.'); }
+      const parts = path.split('/').filter(Boolean);
+      channel = parts[0] === 'channel' ? (parts[1] || '') : parts[0]?.startsWith('@') ? parts[0] : '';
+    }
+    if (!/^UC[A-Za-z0-9_-]{22}$/.test(channel) && !/^@[\p{L}\p{N}._-]{3,100}$/u.test(channel)) {
+      throw new GenerationError(400, 'INVALID_YOUTUBE_CHANNEL', 'Use o ID, @identificador ou link de um canal do YouTube.');
+    }
+    filters.channel = channel;
+  }
+  for (const key of ['publishedAfter', 'publishedBefore']) {
+    if (!value[key]) continue;
+    if (typeof value[key] !== 'string') throw new GenerationError(400, 'INVALID_PUBLICATION_DATE', 'Informe datas de publicação válidas.');
+    try { parseDate(value[key]); } catch { throw new GenerationError(400, 'INVALID_PUBLICATION_DATE', 'Informe datas de publicação válidas.'); }
+    filters[key] = value[key];
+  }
+  if (filters.publishedAfter && filters.publishedBefore && filters.publishedAfter > filters.publishedBefore) {
+    throw new GenerationError(400, 'INVALID_PUBLICATION_DATE', 'A data inicial deve ser anterior ou igual à data final.');
+  }
+  if (value.order && value.order !== 'relevance') {
+    if (!['date', 'viewCount', 'rating', 'title'].includes(value.order)) throw new GenerationError(400, 'INVALID_SEARCH_ORDER', 'Escolha uma ordenação válida.');
+    filters.order = value.order;
+  }
+  if (value.captions !== undefined) {
+    if (typeof value.captions !== 'boolean') throw new GenerationError(400, 'INVALID_SEARCH_FILTERS', 'O filtro de legendas é inválido.');
+    if (value.captions) filters.captions = true;
+  }
+  if (value.hd !== undefined) {
+    if (typeof value.hd !== 'boolean') throw new GenerationError(400, 'INVALID_SEARCH_FILTERS', 'O filtro HD é inválido.');
+    if (value.hd) filters.hd = true;
+  }
+  return filters;
+}
+
+module.exports = { validateGenerationRequest, validateSearchFilters, MAX_PROMPT_CHARACTERS, MAX_IDEMPOTENCY_KEY_CHARACTERS };

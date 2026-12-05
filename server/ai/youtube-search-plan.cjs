@@ -5,25 +5,28 @@ const MAX_QUERY_CHARACTERS = 500;
 const MIN_VIDEO_DURATION_SECONDS = 10 * 60;
 const MAX_VIDEO_DURATION_SECONDS = 3 * 60 * 60;
 
-function buildYouTubeSearchPlan(prompt, { languageCode = null } = {}) {
+function buildYouTubeSearchPlan(prompt, { languageCode = null, searchFilters = {} } = {}) {
   const original = typeof prompt === 'string' ? prompt.trim().replace(/\s+/g, ' ') : '';
-  if (!original) throw new TypeError('prompt must be a non-empty string');
+  if (!original && !searchFilters.channelId) throw new TypeError('prompt or channelId is required');
   const query = original.slice(0, MAX_QUERY_CHARACTERS).trim();
   const requestedDuration = parseDurationConstraints(original);
   const constraints = {
     minDurationSeconds:Math.max(MIN_VIDEO_DURATION_SECONDS, requestedDuration.minDurationSeconds || MIN_VIDEO_DURATION_SECONDS),
     maxDurationSeconds:Math.min(MAX_VIDEO_DURATION_SECONDS, requestedDuration.maxDurationSeconds || MAX_VIDEO_DURATION_SECONDS),
-    ...(languageCode ? { languageCode } : {})
+    ...(languageCode ? { languageCode } : {}),
+    ...(Object.keys(searchFilters).length ? { searchFilters } : {})
   };
   const relevanceLanguage = isLanguageCode(languageCode) ? languageCode : detectLanguage(original);
   return {
-    queries:[{ query, ...(relevanceLanguage ? { relevanceLanguage } : {}) }],
+    queries:[{ query, ...(relevanceLanguage ? { relevanceLanguage } : {}), ...searchFilters }],
     constraints,
     warnings:[
       ...(original.length > MAX_QUERY_CHARACTERS ? ['A busca foi limitada aos primeiros 500 caracteres do prompt.'] : []),
       'A busca aplica vídeos públicos, incorporáveis e entre 10 minutos e 3 horas. A API não oferece um campo que identifique vídeos exclusivos para membros; esse bloqueio não pode ser garantido apenas pelos metadados públicos.',
       'A marca de vídeo incorporável não garante reprodução em todos os casos: restrições da plataforma ou reclamações de terceiros ainda podem bloquear o player.',
-      ...(languageCode ? ['O idioma selecionado é conferido pelo metadado do áudio padrão; vídeos sem idioma de áudio informado são descartados.'] : ['Sem idioma selecionado, a busca pode retornar vídeos em qualquer idioma.'])
+      ...(languageCode ? ['O idioma selecionado é conferido pelo metadado do áudio padrão; vídeos sem idioma de áudio informado são descartados.'] : ['Sem idioma selecionado, a busca pode retornar vídeos em qualquer idioma.']),
+      ...(searchFilters.videoCaption === 'closedCaption' ? ['O filtro de legendas exige que o vídeo tenha legendas, mas não garante o idioma delas nem que a TV consiga ativá-las.'] : []),
+      ...(searchFilters.order && searchFilters.order !== 'relevance' ? ['Ordenações diferentes de relevância podem retornar menos resultados em algumas buscas.'] : [])
     ]
   };
 }

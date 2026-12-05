@@ -120,6 +120,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .ai-language-field>label { color: #505b71; font-size: 11px; font-weight: 670; }
 .ai-language-field select { min-height: 36px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; }
 .ai-language-field small { color: #929bad; font-size: 10px; line-height: 1.4; }
+.ai-search-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 12px; margin-top: 15px; }
+.ai-search-filters>label { display: grid; gap: 6px; color: #505b71; font-size: 11px; font-weight: 670; }
+.ai-search-filters input:not([type="checkbox"]), .ai-search-filters select { width: 100%; min-height: 36px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; }
+.ai-search-filters small { color: #929bad; font-size: 10px; font-weight: 450; line-height: 1.4; }
+.ai-search-filters .ai-filter-channel { grid-column: span 2; }
+.ai-search-filters .ai-filter-check { display: flex; align-items: center; min-height: 36px; gap: 7px; font-weight: 550; }
+.ai-search-filters .ai-filter-check input { accent-color: var(--blue); }
 .ai-generation-actions { display: flex; align-items: center; gap: 12px; margin-top: 9px; }
 .ai-generation-actions>span, .ai-status { color: #929bad; font-size: 10px; line-height: 1.5; }
 .ai-status { margin: 10px 0 0; color: #365ac0; }
@@ -309,6 +316,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .composer, .saved-panel { padding: 15px; }
   .ai-language-field { grid-template-columns: 1fr; gap: 6px; }
   .ai-language-field select { width: 100%; }
+  .ai-search-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ai-search-filters .ai-filter-channel { grid-column: span 2; }
   .composer-title h2, .saved-header h2 { font-size: 16px; }
   .heading-date { display: block; margin-top: 3px; font-size: 11px; }
   .url-input-row { flex-direction: column; }
