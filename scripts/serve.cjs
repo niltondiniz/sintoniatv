@@ -27,9 +27,23 @@ const DEFAULT_PORT = 3000;
 
 function createServer(options = {}) {
   const env = options.env || process.env;
+  if (env.NODE_ENV === 'production' &&
+      (!env.ADMIN_PASSWORD || env.ADMIN_PASSWORD.length < 16)) {
+    throw new Error('Configure ADMIN_PASSWORD com pelo menos 16 caracteres.');
+  }
+  const adminUsername = env.ADMIN_USERNAME || 'admin';
+  const adminPassword = env.ADMIN_PASSWORD || 'admin';
   const aiConfig = options.aiConfig || createAIConfig(env);
   const codespacesProxy = getCodespacesProxy(env);
-  const acceptsJson = request => hasJsonContentType(request) && hasCompatibleOrigin(request, codespacesProxy);
+  const publicUrl = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN) : null;
+  const cookieSecurity = publicUrl?.protocol === 'https:' ? '; Secure' : '';
+  const acceptsJson = request => hasJsonContentType(request) && (
+    hasCompatibleOrigin(request, codespacesProxy) ||
+    (publicUrl &&
+      request.headers.origin === publicUrl.origin &&
+      request.headers.host === publicUrl.host &&
+      ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress))
+  );
   const youtubeApiKey = options.key ?? aiConfig.youtubeApiKey;
   const metadata = createMetadataService({
     key: youtubeApiKey,
@@ -107,14 +121,14 @@ function createServer(options = {}) {
         }
         const body = await readJson(request);
         if (!body.ok) { sendJson(response, 400, apiError('INVALID_JSON', 'O corpo deve ser um objeto JSON válido.')); return; }
-        if (body.value.username !== 'admin' || body.value.password !== 'admin') {
+        if (body.value.username !== adminUsername || body.value.password !== adminPassword) {
           sendJson(response, 401, apiError('INVALID_CREDENTIALS', 'Usuário ou senha inválidos.'));
           return;
         }
         const token = crypto.randomBytes(32).toString('base64url');
-        sessions.set(token, { username: 'admin', expiresAt: now() + sessionTtlMs });
-        response.setHeader('Set-Cookie', `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(sessionTtlMs / 1000)}`);
-        sendJson(response, 200, { user: { username: 'admin' } });
+        sessions.set(token, { username: adminUsername, expiresAt: now() + sessionTtlMs });
+        response.setHeader('Set-Cookie', `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict${cookieSecurity}; Max-Age=${Math.floor(sessionTtlMs / 1000)}`);
+        sendJson(response, 200, { user: { username: adminUsername } });
         return;
       }
 
@@ -131,7 +145,7 @@ function createServer(options = {}) {
           return;
         }
         const session = getSessionEntry(request, sessions, now());
-        response.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`);
+        response.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict${cookieSecurity}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`);
         if (!session) { sendJson(response, 401, apiError('AUTH_REQUIRED', 'Entre para acessar a administração.')); return; }
         sessions.delete(session.token);
         response.writeHead(204, { 'Cache-Control':'no-store' });
@@ -481,7 +495,7 @@ if (require.main === module) {
   const port = Number(process.env.TV_PORT || DEFAULT_PORT);
   const server = createServer({ databasePath: process.env.SINTONIA_DATABASE_PATH || DEFAULT_DATABASE_PATH });
   server.on('error', error => { console.error('Não foi possível iniciar o servidor: ' + error.message); process.exitCode = 1; });
-  server.listen(port, '0.0.0.0', () => {
+  server.listen(port, process.env.TV_HOST || '0.0.0.0', () => {
     console.log('Sintonia no computador: http://localhost:' + port + '/');
     const addresses = Object.values(os.networkInterfaces()).flat().filter(address => address.family === 'IPv4' && !address.internal);
     for (const address of addresses) console.log('Endereço para testar na TV: http://' + address.address + ':' + port + '/');
