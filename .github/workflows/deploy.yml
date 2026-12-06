@@ -1,0 +1,103 @@
+name: CI e deploy VPS
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Testar e compilar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Testar deploy e validar scripts
+        run: |
+          bash -n deploy/setup-vps.sh deploy/package.sh
+          python3 -m unittest discover -s tests -p 'deploy_test.py' -v
+      - run: npm run build:admin
+      - name: Empacotar versão de produção
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: bash deploy/package.sh "$RELEASE_SHA" "$RUNNER_TEMP/sintonia-release.tar.gz"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: sintonia-release
+          path: ${{ runner.temp }}/sintonia-release.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  deploy:
+    name: Publicar na VPS
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    concurrency:
+      group: sintonia-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: sintonia-release
+      - name: Publicar versão validada
+        id: publish
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          RELEASE_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Um workflow antigo na fila não deve substituir uma main mais recente.
+          latest=$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$latest" != "$RELEASE_SHA" ]]; then
+            echo 'Deploy ignorado: existe um commit mais recente na main.'
+            exit 0
+          fi
+          : "${VPS_HOST:?Configure VPS_HOST no ambiente production}"
+          : "${VPS_SSH_KEY:?Configure VPS_SSH_KEY no ambiente production}"
+          : "${VPS_KNOWN_HOSTS:?Configure VPS_KNOWN_HOSTS no ambiente production}"
+          [[ "$VPS_HOST" =~ ^[a-zA-Z0-9.-]+$ ]]
+          port=${VPS_PORT:-22}
+          [[ "$port" =~ ^[0-9]+$ ]]
+          umask 077
+          key="$RUNNER_TEMP/sintonia-key"
+          hosts="$RUNNER_TEMP/sintonia-known-hosts"
+          trap 'rm -f "$key" "$hosts"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$hosts"
+          ssh -T -i "$key" -p "$port" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$hosts" -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+            "sintonia@$VPS_HOST" "deploy $RELEASE_SHA" < sintonia-release.tar.gz
+          echo 'deployed=true' >> "$GITHUB_OUTPUT"
+      - name: Conferir HTTPS público
+        if: steps.publish.outputs.deployed == 'true'
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          # Confere também o caminho público passando pelo Caddy.
+          curl --fail --silent --show-error --max-time 20 \
+            https://sintoniatv.app/api/health > health.json
+          python3 -c 'import json, os; d = json.load(open("health.json")); assert d.get("ok") is True and d.get("revision") == os.environ["RELEASE_SHA"]'
