@@ -4,3 +4,12 @@ test-results/
 __pycache__/
 .env
 data/
+
+# Arquivos locais da VPS: nunca enviar releases, configurações ou backups ao Git.
+/releases/
+/backups/
+/current
+/.current-*
+/.deploy.lock
+/REVISION
+/scripts/serve.cjs.before-*

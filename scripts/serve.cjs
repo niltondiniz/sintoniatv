@@ -33,6 +33,7 @@ function createServer(options = {}) {
   }
   const adminUsername = env.ADMIN_USERNAME || 'admin';
   const adminPassword = env.ADMIN_PASSWORD || 'admin';
+  const revision = readDeploymentRevision(options.revisionFile || path.resolve(__dirname, '../REVISION'));
   const aiConfig = options.aiConfig || createAIConfig(env);
   const codespacesProxy = getCodespacesProxy(env);
   const publicUrl = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN) : null;
@@ -80,7 +81,7 @@ function createServer(options = {}) {
 
     if (pathname.startsWith('/api/')) {
       if (pathname === '/api/health' && ['GET', 'HEAD'].includes(request.method)) {
-        const payload = JSON.stringify({ ok:true });
+        const payload = JSON.stringify(revision ? { ok:true, revision } : { ok:true });
         response.writeHead(200, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store', 'Access-Control-Allow-Origin':'*', 'Content-Length':Buffer.byteLength(payload) });
         response.end(request.method === 'HEAD' ? undefined : payload);
         return;
@@ -504,4 +505,12 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createServer, extractYouTubeId };
+function readDeploymentRevision(filename) {
+  let revision;
+  try { revision = fs.readFileSync(filename, 'utf8').trim(); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('REVISION inválida.');
+  return revision;
+}
+
+module.exports = { createServer, extractYouTubeId, readDeploymentRevision };

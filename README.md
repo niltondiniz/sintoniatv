@@ -1,5 +1,7 @@
 # Sintonia TV
 
+Deploy automático da `main` para a VPS: [guia de configuração do CI/CD](deploy/README.md).
+
 O roteiro para implementar o backend manual e o back office está em [PLANO_BACKEND_ETAPA_1.md](PLANO_BACKEND_ETAPA_1.md), dividido em seis blocos para execução individual pelo Luna.
 
 Protótipo de TV linear pessoal, com player oficial do YouTube, direcionado a LG webOS 25. A interface é original e usa canais de demonstração com filmes Blender; não reutiliza a grade do TuneGrid.
