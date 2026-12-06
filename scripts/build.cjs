@@ -23,7 +23,7 @@ for (const name of fs.readdirSync(path.join(root, 'app'))) {
     id: 'com.sintonia.tv', version: require('../package.json').version, vendor: 'Sintonia', type: 'web',
     main: 'index.html', title: 'Sintonia', icon: 'icon.png', largeIcon: 'large-icon.png',
     appDescription: 'Sua programação do YouTube na TV.', resolution: '1920x1080',
-    bgColor: '#f4f5f8', disableBackHistoryAPI: true, requiredACG: []
+    bgColor: '#080e1a', disableBackHistoryAPI: true, requiredACG: []
   };
   fs.writeFileSync(path.join(tv, 'appinfo.json'), JSON.stringify(metadata, null, 2) + '\n');
   if (hostedURL) {

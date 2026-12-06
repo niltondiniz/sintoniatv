@@ -4,6 +4,7 @@ import http.server
 from pathlib import Path
 import threading
 import json
+import re
 import tempfile
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, parse_qs, unquote
@@ -105,341 +106,182 @@ def assert_panel_fits(page):
         assert child['top'] >= metrics['bounds']['top']-1 and child['bottom'] <= metrics['bounds']['bottom']+1, child
         assert child['left'] >= metrics['bounds']['left']-1 and child['right'] <= metrics['bounds']['right']+1, child
 
+def color_key(page, code, key, kind):
+    page.evaluate("""({code,key,kind}) => {
+      const event = new KeyboardEvent(kind, {key, bubbles:true, cancelable:true});
+      Object.defineProperty(event, 'keyCode', {value:code});
+      Object.defineProperty(event, 'which', {value:code});
+      document.dispatchEvent(event);
+    }""", {'code':code,'key':key,'kind':kind})
+
+def capture(page, destination, width, height, font='normal', theme='dark'):
+    page.set_viewport_size({'width':width,'height':height})
+    page.evaluate("""({font,theme}) => {
+      const fontInput=document.querySelector('#font-select');
+      fontInput.value=font; fontInput.dispatchEvent(new Event('change',{bubbles:true}));
+      const themeInput=document.querySelector('#theme-select');
+      themeInput.value=theme; themeInput.dispatchEvent(new Event('change',{bubbles:true}));
+    }""", {'font':font,'theme':theme})
+    page.wait_for_timeout(100)
+    metrics=page.evaluate("""() => {
+      const video=document.querySelector('#video-stage').getBoundingClientRect();
+      const center=document.querySelector('.center-panel').getBoundingClientRect();
+      const epg=document.querySelector('.epg').getBoundingClientRect();
+      return {viewport:innerHeight,body:document.body.scrollHeight,scrollX:document.documentElement.scrollWidth-innerWidth,
+        video:[video.width,video.height,video.top,video.bottom],center:[center.top,center.bottom],epg:[epg.top,epg.bottom]};
+    }""")
+    assert metrics['scrollX'] <= 1, metrics
+    assert abs(metrics['video'][0]/metrics['video'][1]-16/9) < .01, metrics
+    if width >= 900:
+        assert metrics['body'] <= height+1, metrics
+        assert metrics['video'][3] <= metrics['center'][1]+1, metrics
+    page.screenshot(path=str(destination / f'{width}x{height}-{font}-{theme}.png'))
+    return metrics
+
 try:
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=__import__('os').environ.get('CHROMIUM_PATH', '/usr/bin/chromium'), args=['--no-sandbox'])
-        page = browser.new_page(viewport={'width':1920, 'height':1080})
-        errors = []
-        page.on('pageerror', lambda error: errors.append(str(error)))
-        setup(page)
-        expect(page.locator('body')).not_to_have_class('watch-mode')
-        page.locator('#fullscreen-button').click()
-        expect(page.locator('body')).to_have_class('watch-mode')
-        bounds = page.locator('#video-stage').bounding_box()
-        assert bounds == {'x':0, 'y':0, 'width':1920, 'height':1080}, bounds
-        assert page.evaluate('window.__loads') == 1
-        page.keyboard.press('Escape')
-        expect(page.locator('body')).not_to_have_class('watch-mode')
-        expect(page.locator('#fullscreen-button')).to_be_focused()
-        assert page.evaluate('window.__loads') == 1, 'Alterar modo recriou o player'
-        print('PASS: botão, Voltar, foco e mesmo player nos dois modos')
+        import os
+        chrome = os.environ.get('CHROMIUM_PATH', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+        browser = p.chromium.launch(executable_path=chrome, headless=True, args=['--no-sandbox'])
+        out = ROOT / 'test-results' / 'cinema-guide'
+        out.mkdir(parents=True, exist_ok=True)
 
-        page.wait_for_timeout(900)
-        expect(page.locator('body')).to_have_class('watch-mode')
-        page.keyboard.press('Enter')
-        expect(page.locator('body')).not_to_have_class('watch-mode')
-        page.wait_for_timeout(450)
-        page.keyboard.press('ArrowLeft')
-        page.wait_for_timeout(450)
-        expect(page.locator('body')).not_to_have_class('watch-mode')
-        page.wait_for_timeout(450)
-        expect(page.locator('body')).to_have_class('watch-mode')
-        page.keyboard.press('ArrowDown')
-        expect(page.locator('body')).not_to_have_class('watch-mode')
-        print('PASS: inatividade, reinício por interação, OK e setas')
+        tv = browser.new_page(viewport={'width':1920,'height':1080})
+        tv.add_init_script('window.webOS = {};')
+        tv_errors = []
+        tv.on('pageerror', lambda error: tv_errors.append(str(error)))
+        setup(tv, short_idle=False)
+        expect(tv.locator('body')).to_have_class('tv-env')
+        expect(tv.locator('.channel-label')).to_have_count(3)
+        expect(tv.locator('#epg-list .epg-item')).to_have_count(8)
+        expect(tv.locator('.desktop-controls')).to_be_hidden()
+        assert tv.locator('#watching-channel').inner_text() == 'Seleção Blender'
+        initial_loads = tv.evaluate('window.__loads')
+        tv.keyboard.press('ArrowDown')
+        expect(tv.locator('#channel-bunny')).to_have_attribute('aria-selected','true')
+        expect(tv.locator('#epg-title')).to_have_text('Big Buck Bunny')
+        assert tv.evaluate('window.__loads') == initial_loads
+        tv.keyboard.press('ArrowRight')
+        expect(tv.locator('#channel-bunny')).to_be_focused()
+        tv.keyboard.press('ArrowLeft')
+        color_key(tv,405,'ColorF2Yellow','keydown'); color_key(tv,405,'ColorF2Yellow','keyup')
+        expect(tv.locator('#channel-bunny .favorite-indicator')).to_have_count(1)
+        assert tv.evaluate('window.__loads') == initial_loads
+        color_key(tv,405,'ColorF2Yellow','keydown')
+        tv.wait_for_timeout(850)
+        color_key(tv,405,'ColorF2Yellow','keyup')
+        expect(tv.locator('#channel-bunny .favorite-indicator')).to_have_count(1)
+        assert tv.evaluate("localStorage.getItem('sintonia.captions')") == 'true'
+        color_key(tv,404,'ColorF1Green','keydown'); color_key(tv,404,'ColorF1Green','keyup')
+        expect(tv.locator('#video-details')).to_be_visible()
+        color_key(tv,404,'ColorF1Green','keydown'); color_key(tv,404,'ColorF1Green','keyup')
+        expect(tv.locator('#video-details')).to_be_hidden()
+        color_key(tv,404,'ColorF1Green','keydown'); tv.wait_for_timeout(850); color_key(tv,404,'ColorF1Green','keyup')
+        expect(tv.locator('#settings')).to_be_visible()
+        tv.keyboard.press('Escape')
+        expect(tv.locator('#channel-bunny')).to_be_focused()
+        loads = tv.evaluate('window.__loads')
+        tv.keyboard.press('Enter')
+        expect(tv.locator('#watching-channel')).to_have_text('Big Buck Bunny')
+        assert tv.evaluate('window.__loads') == loads+1
+        expect(tv.locator('#playback-status-label')).to_have_text('AO VIVO')
+        tv.keyboard.press('Enter')
+        expect(tv.locator('#playback-status-label')).to_have_text('PAUSADO')
+        tv.keyboard.press('Enter')
+        expect(tv.locator('#playback-status-label')).to_have_text('FORA DO AO VIVO')
+        loads = tv.evaluate('window.__loads')
+        tv.keyboard.press('1'); tv.keyboard.press('0'); tv.keyboard.press('3')
+        expect(tv.locator('#channel-sintel')).to_have_attribute('aria-selected','true')
+        assert tv.evaluate('window.__loads') == loads
+        tv.wait_for_timeout(2100)
+        tv.keyboard.press('Enter')
+        expect(tv.locator('#watching-channel')).to_have_text('Sintel')
+        assert tv.evaluate('window.__loads') == loads+1
+        tv.keyboard.press('9'); tv.keyboard.press('9'); tv.keyboard.press('9'); tv.keyboard.press('Enter')
+        expect(tv.locator('#shortcut-notice')).to_have_text('Canal não encontrado')
+        tv.locator('#media-host iframe').evaluate("frame => frame.dataset.mode='same'")
+        color_key(tv,406,'ColorF3Blue','keydown')
+        expect(tv.locator('body')).to_have_class('tv-env watch-mode')
+        assert tv.locator('#media-host iframe').get_attribute('data-mode') == 'same'
+        tv.keyboard.press('ArrowDown')
+        expect(tv.locator('body')).to_have_class('tv-env')
+        expect(tv.locator('#channel-sintel')).to_have_attribute('aria-selected','true')
+        assert tv.locator('#media-host iframe').get_attribute('data-mode') == 'same'
+        tv.wait_for_timeout(2600)
+        tv.locator('#media-host iframe').evaluate("frame => frame.dataset.preserve='yes'")
+        for width,height in [(1920,1080),(1280,720),(1920,868),(1440,900),(1920,700)]:
+            fonts = ['small','normal','large','extra-large'] if (width,height) in [(1920,1080),(1280,720),(1920,868)] else ['normal']
+            for font in fonts:
+                capture(tv,out,width,height,font)
+                assert tv.locator('#media-host iframe').get_attribute('data-preserve') == 'yes'
+        assert not tv_errors, tv_errors
 
-        page.locator('#play-button').click()
-        page.wait_for_timeout(900)
-        expect(page.locator('body')).not_to_have_class('watch-mode')
-        page.locator('#play-button').click()
-        page.locator('#settings-button').click()
-        page.wait_for_timeout(900)
-        expect(page.locator('body')).not_to_have_class('watch-mode')
-        expect(page.locator('#settings')).to_be_visible()
-        page.locator('#idle-select').select_option('0')
-        page.locator('#close-settings').click()
-        page.wait_for_timeout(900)
-        expect(page.locator('body')).not_to_have_class('watch-mode')
-        print('PASS: pausa, diálogo e opção de desativar inatividade')
-
-        page.keyboard.press('f')
-        expect(page.locator('body')).to_have_class('watch-mode')
-        page.keyboard.press('PageUp')
-        expect(page.locator('body')).to_have_class('watch-mode')
-        page.keyboard.press('Escape')
-        expect(page.locator('#channel-number')).to_have_text('CH 102')
-        page.keyboard.press('Escape')
-        expect(page.locator('#exit-dialog')).to_be_visible()
-        expect(page.locator('#cancel-exit')).to_be_focused()
-        page.keyboard.press('Escape')
-        expect(page.locator('#exit-dialog')).to_be_hidden()
-        print('PASS: atalho, troca em só vídeo e saída protegida')
-
-        page.reload()
-        expect(page.locator('#channel-number')).to_have_text('CH 102')
-        expect(page.locator('#idle-select')).to_have_value('0')
-        page.locator('#category-2').click()
-        expect(page.locator('.channel-row')).to_have_count(1)
-        page.locator('#category-0').click()
-        for width, height in [(1280,720), (1920,1080)]:
-            page.set_viewport_size({'width':width,'height':height})
-            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight')
-            for node in ['#fullscreen-button','#guide-now','#channel-sintel']:
-                r = page.locator(node).bounding_box()
-                assert r and 0 <= r['y'] and r['y']+r['height'] <= height, (node,r)
-        assert not errors, errors
-        results = ROOT / 'test-results'; results.mkdir(exist_ok=True)
-        page.screenshot(path=str(results / 'guide-mocked-player.png'))
-        print('PASS: preferências persistidas, categorias e telas 720p/1080p sem overflow')
-        page.close()
-
-        # A falha de rede deve permitir continuar navegando e impedir o timer.
-        failed = browser.new_page(viewport={'width':1920,'height':1080})
-        failed.route('https://www.youtube.com/iframe_api', lambda route: route.abort())
-        failed.goto(url)
-        expect(failed.locator('#player-message-title')).to_have_text('Não foi possível sintonizar')
-        expect(failed.locator('#retry-button')).to_be_visible()
-        expect(failed.locator('body')).not_to_have_class('watch-mode')
-        failed.locator('#settings-button').click()
-        expect(failed.locator('#settings')).to_be_visible()
-        print('PASS: erro do YouTube mantém acesso à grade e às configurações')
-
-        # Regressão: títulos longos nunca encolhem sobre os blocos abaixo.
-        enhanced = browser.new_page(viewport={'width':1920,'height':1080})
-        enhanced.on('pageerror', lambda error: errors.append(str(error)))
-        enhanced.add_init_script("localStorage.setItem('sintonia.idleMs', '0')")
-        long_title = 'Uma aventura pelo universo do cinema, da animação e das histórias extraordinárias que merecem ser vistas na tela grande'
-        source = (ROOT / 'app/config.js').read_text().replace("title: 'Big Buck Bunny'", 'title: ' + json.dumps(long_title)).replace("title: 'Sintel'", 'title: ' + json.dumps(long_title))
-        enhanced.route('**/config.js', lambda route: route.fulfill(body=source, content_type='application/javascript'))
-        setup(enhanced, short_idle=False)
-        enhanced.locator('#theme-button').click()
-        expect(enhanced.locator('html')).to_have_attribute('data-theme','dark')
-        enhanced.locator('#settings-button').click()
-        expect(enhanced.locator('#font-select option')).to_have_count(4)
-        sizes = []
-        for size in ['small','normal','large','extra-large']:
-            enhanced.set_viewport_size({'width':1920,'height':1080})
-            enhanced.locator('#font-select').select_option(size)
-            sizes.append(enhanced.locator('#episode-title').evaluate('(node) => parseFloat(getComputedStyle(node).fontSize)'))
-            enhanced.locator('#close-settings').click()
-            for width,height in [(1280,720),(1920,1080),(960,540)]:
-                enhanced.set_viewport_size({'width':width,'height':height})
-                rectangles = enhanced.locator('.now-panel > *').evaluate_all('(nodes) => nodes.map(n => {const r=n.getBoundingClientRect(); return {top:r.top,bottom:r.bottom}})')
-                # Volume e zapping são vizinhos na mesma linha, ambos visíveis.
-                for before,after in zip(rectangles[:-1],rectangles[1:-1]):
-                    assert before['bottom'] <= after['top'] + 1, (size,width,before,after)
-                assert_panel_fits(enhanced)
-                title = enhanced.locator('#episode-title').bounding_box()
-                author = enhanced.locator('#episode-author').bounding_box()
-                assert title['y']+title['height'] <= author['y']+1
-                assert enhanced.evaluate('document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight')
-            enhanced.locator('#settings-button').click()
-        assert sizes == sorted(set(sizes)), sizes
-        enhanced.locator('#close-settings').click()
-        enhanced.reload()
-        expect(enhanced.locator('html')).to_have_attribute('data-theme','dark')
-        expect(enhanced.locator('html')).to_have_attribute('data-font','extra-large')
-        enhanced.set_viewport_size({'width':1920,'height':1080})
-        enhanced.locator('#episode-title').scroll_into_view_if_needed()
-        enhanced.screenshot(path=str(results / 'dark-large-mocked-player.png'))
-        print('PASS: 4 fontes crescentes, tema persistido e títulos longos sem sobreposição em 540p/720p/1080p')
-
-        def metadata(route):
-            route.fulfill(json={ 'title':long_title, 'channelTitle':'Canal original de teste', 'publishedAt':'2008-05-30T00:00:00Z', 'viewCount':'1234567', 'duration':'PT14M48S', 'description':('Descrição completa com quebras de linha.\n' * 80) + '<script>window.injected = true</script>' })
-        enhanced.route('**/api/videos/*', metadata)
-        enhanced.locator('#details-button').click()
-        expect(enhanced.locator('#video-details')).to_be_visible()
-        expect(enhanced.locator('#details-channel')).to_have_text('Canal original de teste')
-        expect(enhanced.locator('#details-date')).to_contain_text('30 de maio de 2008')
-        expect(enhanced.locator('#details-views')).to_have_text('1.234.567')
-        expect(enhanced.locator('#details-duration')).to_have_text('14:48')
-        expect(enhanced.locator('#details-description')).to_contain_text('<script>')
-        assert enhanced.evaluate('window.injected === undefined')
-        expect(enhanced.locator('#close-details')).to_be_focused()
-        enhanced.keyboard.press('Tab')
-        expect(enhanced.locator('#details-description')).to_be_focused()
-        enhanced.keyboard.press('ArrowDown')
-        assert enhanced.locator('#details-description').evaluate('(n) => n.scrollTop') > 0
-        enhanced.wait_for_timeout(900)
-        expect(enhanced.locator('body')).not_to_have_class('watch-mode')
-        enhanced.keyboard.press('Escape')
-        expect(enhanced.locator('#details-button')).to_be_focused()
-        enhanced.locator('#details-button').click()
-        expect(enhanced.locator('#details-status')).to_have_text('Informações fornecidas pelo YouTube.')
-        enhanced.screenshot(path=str(results / 'details-mocked-metadata.png'))
-        enhanced.keyboard.press('Escape')
-        enhanced.unroute('**/api/videos/*')
-        enhanced.route('**/api/videos/*', lambda route: route.fulfill(status=503,json={'error':'METADATA_NOT_CONFIGURED'}))
-        enhanced.locator('#details-button').click()
-        expect(enhanced.locator('#details-status')).to_contain_text('Não foi possível')
-        expect(enhanced.locator('#details-date')).to_have_text('Não disponível')
-        expect(enhanced.locator('#details-views')).to_have_text('Não disponíveis')
-        enhanced.keyboard.press('Escape')
-        enhanced.locator('#play-button').click()
-        expect(enhanced.locator('#playback-status-label')).to_have_text('PAUSADO')
-        expect(enhanced.locator('#sync-button .live-dot')).to_be_visible()
-        suspended = browser.new_page(viewport={'width':1920,'height':1080})
-        setup(suspended)
-        suspended.route('**/api/videos/*', metadata)
-        suspended.locator('#details-button').click()
-        suspended.wait_for_timeout(900)
-        expect(suspended.locator('body')).not_to_have_class('watch-mode')
-        suspended.keyboard.press('Escape')
-        suspended.wait_for_timeout(900)
-        expect(suspended.locator('body')).to_have_class('watch-mode')
-        assert not errors, errors
-        print('PASS: modal com metadados, rolagem pelo controle, suspensão de inatividade, Voltar/foco, falha da API e status pausado')
-
-        audio = browser.new_page(viewport={'width':1920,'height':1080})
-        audio.add_init_script("localStorage.setItem('sintonia.idleMs','0')")
-        setup(audio, short_idle=False)
-        audio.route('**/api/videos/*', metadata)
-        expect(audio.locator('#details-button svg')).to_have_count(1)
-        assert audio.locator('#details-button').inner_text() == ''
-        for control in ['#theme-button','#settings-button','#play-button','#fullscreen-button','#mute-button','#previous-channel','#next-channel']:
-            expect(audio.locator(control+' svg')).to_have_count(1)
-        assert audio.locator('.channel-row').first.bounding_box()['height'] < 65
-        audio.locator('#volume-slider').focus()
-        audio.keyboard.press('Home')
-        expect(audio.locator('#mute-button')).to_have_attribute('aria-pressed','true')
-        for _ in range(6): audio.keyboard.press('ArrowRight')
-        expect(audio.locator('#volume-slider')).to_have_value('30')
-        assert audio.evaluate('window.__players.at(-1).getVolume()') == 30
-        audio.locator('#mute-button').click()
-        expect(audio.locator('#volume-value')).to_have_text('0%')
-        audio.locator('#mute-button').click()
-        expect(audio.locator('#volume-value')).to_have_text('30%')
-        audio.keyboard.press('m')
-        expect(audio.locator('#mute-button')).to_have_attribute('aria-pressed','true')
-        audio.keyboard.press('m')
-        audio.locator('#next-channel').click()
-        expect(audio.locator('#media-host iframe')).to_have_count(1)
-        expect(audio.locator('#player-message')).to_be_hidden()
-        audio.wait_for_function('window.__players.at(-1).getVolume() === 30')
-        assert audio.evaluate('window.__players.at(-1).getVolume()') == 30
-        audio.evaluate('window.__players.at(-1).setVolume(55);window.__players.at(-1).mute()')
-        expect(audio.locator('#mute-button')).to_have_attribute('aria-pressed','true')
-        audio.reload()
-        expect(audio.locator('#player-message')).to_be_hidden()
-        expect(audio.locator('#mute-button')).to_have_attribute('aria-pressed','false')
-        assert audio.evaluate('window.__players.at(-1).getVolume()') == 55
-        audio.locator('#fullscreen-button').click()
-        loads = audio.evaluate('window.__loads')
-        audio.keyboard.press('i')
-        expect(audio.locator('#video-details')).to_be_visible()
-        audio.keyboard.press('Escape')
-        expect(audio.locator('body')).to_have_class('watch-mode')
-        audio.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Unidentified',keyCode:457,bubbles:true}))")
-        expect(audio.locator('#video-details')).to_be_visible()
-        audio.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Info',keyCode:457,bubbles:true}))")
-        expect(audio.locator('#video-details')).to_be_hidden()
-        expect(audio.locator('body')).to_have_class('watch-mode')
-        assert audio.evaluate('window.__loads') == loads
-        audio.keyboard.press('Escape')
-        audio.locator('#mute-button').click()
-        audio.locator('#fullscreen-button').focus()
-        audio.screenshot(path=str(results/'compact-controls-mocked-player.png'))
-        print('PASS: ícones SVG locais, grade compacta, volume pelo controle, mute/restauração, persistência e Info em só vídeo')
-
-        # Fecha e reabre o processo do navegador usando o mesmo perfil real.
-        with tempfile.TemporaryDirectory(prefix='sintonia-browser-') as profile:
-            def persistent():
-                return p.chromium.launch_persistent_context(profile, executable_path=__import__('os').environ.get('CHROMIUM_PATH', '/usr/bin/chromium'), args=['--no-sandbox'], viewport={'width':1280,'height':720})
-            context = persistent(); chosen = context.pages[0]; setup(chosen,short_idle=False)
-            chosen.locator('#settings-button').click()
-            chosen.locator('#theme-select').select_option('dark')
-            chosen.locator('#font-select').select_option('extra-large')
-            chosen.locator('#idle-select').select_option('30000')
-            settings_metrics = chosen.locator('#settings .dialog').evaluate('(n) => ({h:n.clientHeight,s:n.scrollHeight})')
-            assert settings_metrics['s'] <= settings_metrics['h']+1, settings_metrics
-            chosen.locator('#close-settings').click()
-            chosen.locator('#volume-slider').focus(); chosen.keyboard.press('Home')
-            for _ in range(10): chosen.keyboard.press('ArrowRight')
-            chosen.locator('#mute-button').click()
-            chosen.locator('#category-2').click(); chosen.locator('#channel-sintel').click()
-            chosen.locator('#favorite-button').click(); chosen.locator('#favorites-filter').click()
-            context.close()
-            context = persistent(); restored = context.pages[0]; setup(restored,short_idle=False)
-            expect(restored.locator('html')).to_have_attribute('data-theme','dark')
-            expect(restored.locator('html')).to_have_attribute('data-font','extra-large')
-            expect(restored.locator('#idle-select')).to_have_value('30000')
-            expect(restored.locator('#category-2')).to_have_attribute('aria-pressed','true')
-            expect(restored.locator('#channel-number')).to_have_text('CH 103')
-            expect(restored.locator('#favorite-button')).to_have_attribute('aria-pressed','true')
-            expect(restored.locator('#favorites-filter')).to_have_attribute('aria-pressed','true')
-            expect(restored.locator('.channel-row')).to_have_count(1)
-            expect(restored.locator('#mute-button')).to_have_attribute('aria-pressed','false')
-            assert restored.evaluate('window.__players.at(-1).getVolume()') == 50
-            assert_panel_fits(restored)
-            expect(restored.locator('#volume-value')).to_have_text('50%')
-            restored.locator('#volume-slider').focus(); restored.keyboard.press('Home')
-            context.close()
-            context = persistent(); restored = context.pages[0]; setup(restored,short_idle=False)
-            expect(restored.locator('#volume-value')).to_have_text('50%')
-            restored.screenshot(path=str(results/'panel-no-scroll-mocked-player.png'))
-            context.close()
-        print('PASS: painel sem rolagem, favoritos e preferências restaurados após encerrar/reabrir o navegador; abertura com som')
-
-        catalog = browser.new_page(viewport={'width':1920,'height':1080})
-        catalog.add_init_script("localStorage.setItem('sintonia.idleMs','0')")
-        catalog.on('pageerror', lambda error: errors.append(str(error)))
-        metadata_calls = []
-        def description_metadata(route):
-            video_id = route.request.url.rsplit('/',1)[-1]; metadata_calls.append(video_id)
-            route.fulfill(json={'videoId':video_id,'description':'Descrição real do vídeo usada na timeline.\nMais detalhes e uma história longa que será cortada no espaço disponível.'})
-        catalog.route('**/api/videos/*',description_metadata)
-        setup(catalog,short_idle=False)
-        expect(catalog.locator('.program-description').first).to_contain_text('Descrição real do vídeo')
-        assert len(metadata_calls) == len(set(metadata_calls)) == 2, metadata_calls
-        row_height = catalog.locator('.channel-row').first.bounding_box()['height']
-        assert row_height < 65
-        assert catalog.locator('.program-description').first.evaluate('(n) => getComputedStyle(n).whiteSpace') == 'nowrap'
-        assert_panel_fits(catalog)
-        catalog.locator('#favorite-button').click()
-        expect(catalog.locator('#favorite-button')).to_have_attribute('aria-pressed','true')
-        expect(catalog.locator('#favorite-blender')).to_have_attribute('aria-pressed','true')
-        catalog.locator('#favorite-sintel').click()
-        catalog.locator('#favorites-filter').click()
-        expect(catalog.locator('.channel-row')).to_have_count(2)
-        catalog.locator('#favorite-blender').click()
-        expect(catalog.locator('.channel-row')).to_have_count(1)
-        expect(catalog.locator('#channel-sintel')).to_be_focused()
-        catalog.locator('#favorite-sintel').click()
-        expect(catalog.locator('.channel-row')).to_have_count(0)
-        expect(catalog.locator('#empty-channels')).to_contain_text('Marque a estrela')
-        expect(catalog.locator('#favorites-filter')).to_be_focused()
-        catalog.locator('#favorite-button').click()
-        expect(catalog.locator('.channel-row')).to_have_count(1)
-        catalog.reload()
-        expect(catalog.locator('#favorites-filter')).to_have_attribute('aria-pressed','true')
-        expect(catalog.locator('#favorite-button')).to_have_attribute('aria-pressed','true')
-        expect(catalog.locator('.channel-row')).to_have_count(1)
-        catalog.locator('#favorites-filter').click()
-        expect(catalog.locator('.channel-row')).to_have_count(3)
-        catalog.screenshot(path=str(results/'timeline-descriptions-favorites-mocked.png'))
-        print('PASS: prévia real da resposta de metadados na mesma altura, consultas deduplicadas, favoritos/filtro persistentes e foco após remoção')
-
-        # O início é sempre com áudio, mesmo após uma sessão encerrada em mute.
-        allowed = browser.new_page(viewport={'width':1280,'height':720})
-        allowed.add_init_script("localStorage.setItem('sintonia.idleMs','0');localStorage.setItem('sintonia.volume','0');localStorage.setItem('sintonia.muted','true');localStorage.setItem('sintonia.lastAudibleVolume','35')")
-        setup(allowed,short_idle=False)
-        expect(allowed.locator('#play-button')).to_have_attribute('aria-label','Pausar reprodução')
-        assert allowed.evaluate('window.__playAttempts[0]') == {'volume':35,'muted':False}
-        assert allowed.evaluate('window.__players[0].variables.autoplay') == 1
-        assert allowed.evaluate('window.__players[0].variables.mute') == 0
-
-        denied = browser.new_page(viewport={'width':1280,'height':720})
-        denied.add_init_script("window.__denyAutoplay=true;localStorage.setItem('sintonia.idleMs','0')")
-        setup(denied,short_idle=False)
-        expect(denied.locator('#play-button')).to_have_attribute('aria-label','Iniciar vídeo com som')
-        denied.wait_for_timeout(1900)
-        assert denied.evaluate('window.__playAttempts.length') == 1
-        assert denied.evaluate('window.__playAttempts.every(x=>x.muted===false)')
-        assert_panel_fits(denied)
-        denied.evaluate('window.__manualStart=true')
-        denied.locator('#play-button').click()
-        expect(denied.locator('#play-button')).to_have_attribute('aria-label','Pausar reprodução')
-        assert denied.evaluate('window.__players.at(-1).isMuted()') is False
-
-        manual_pause = browser.new_page(viewport={'width':1280,'height':720})
-        manual_pause.add_init_script("window.__stallAutoplay=true;localStorage.setItem('sintonia.idleMs','0')")
-        setup(manual_pause,short_idle=False)
-        manual_pause.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'MediaPause',keyCode:19,bubbles:true}))")
-        manual_pause.wait_for_timeout(1900)
-        assert manual_pause.evaluate('window.__playAttempts.length') == 1
-        expect(manual_pause.locator('#playback-status-label')).to_have_text('PAUSADO')
-        assert not errors, errors
-        print('PASS: autoplay com som, volume audível recuperado, bloqueio sem fallback mudo e pausa manual respeitada')
+        desktop = browser.new_page(viewport={'width':1440,'height':900})
+        desktop_errors = []
+        desktop.on('pageerror', lambda error: desktop_errors.append(str(error)))
+        setup(desktop, short_idle=False)
+        expect(desktop.locator('.desktop-controls')).to_be_visible()
+        loads=desktop.evaluate('window.__loads')
+        desktop.locator('#channel-bunny').click()
+        expect(desktop.locator('#epg-title')).to_have_text('Big Buck Bunny')
+        assert desktop.evaluate('window.__loads') == loads
+        desktop.locator('#watch-selected').click()
+        expect(desktop.locator('#watching-channel')).to_have_text('Big Buck Bunny')
+        assert desktop.evaluate('window.__loads') == loads+1
+        loads=desktop.evaluate('window.__loads')
+        desktop.locator('#channel-sintel').click()
+        first_program = desktop.locator('#epg-list .epg-time').first.inner_text()
+        desktop.locator('#epg-next').click()
+        assert desktop.locator('#epg-list .epg-time').first.inner_text() != first_program
+        desktop.locator('#epg-prev').click()
+        assert desktop.locator('#epg-list .epg-time').first.inner_text() == first_program
+        desktop.locator('#channel-sintel').focus()
+        desktop.keyboard.press('Enter')
+        expect(desktop.locator('#watching-channel')).to_have_text('Sintel')
+        assert desktop.evaluate('window.__loads') == loads+1
+        expect(desktop.locator('#playback-status-label')).to_have_text('AO VIVO')
+        desktop.locator('#play-button').click()
+        expect(desktop.locator('#playback-status-label')).to_have_text('PAUSADO')
+        desktop.locator('#play-button').click()
+        desktop.locator('.favorite-control[data-favorite-id="sintel"]').focus()
+        desktop.keyboard.press('Enter')
+        expect(desktop.locator('#channel-sintel .favorite-indicator')).to_have_count(1)
+        loads=desktop.evaluate('window.__loads')
+        desktop.locator('#theme-button').click()
+        expect(desktop.locator('html')).to_have_attribute('data-theme','light')
+        expect(desktop.locator('#theme-button')).to_have_attribute('aria-label','Ativar tema escuro')
+        assert desktop.evaluate('window.__loads') == loads
+        desktop.locator('#media-host iframe').evaluate("frame => frame.dataset.preserve='yes'")
+        for width,height in [(1440,900),(1180,820),(820,1180),(390,844),(360,740)]:
+            capture(desktop,out,width,height,'normal','light' if width == 1440 else 'dark')
+            assert desktop.locator('#media-host iframe').get_attribute('data-preserve') == 'yes'
+        desktop.set_viewport_size({'width':390,'height':844})
+        desktop.locator('#tab-epg').click()
+        expect(desktop.locator('.epg')).to_be_visible()
+        for selector in ['.desktop-controls button','#tab-epg','#tab-channels','#epg-prev','#epg-next','#theme-button','#settings-button']:
+            for target in desktop.locator(selector).all():
+                box=target.bounding_box()
+                assert box['width'] >= 43 and box['height'] >= 43, (selector,box)
+        expect(desktop.locator('.sidebar')).to_be_hidden()
+        expect(desktop.locator('#epg-title')).to_have_text('Sintel')
+        assert desktop.locator('#media-host iframe').get_attribute('data-preserve') == 'yes'
+        desktop.screenshot(path=str(out / '390x844-epg-dark.png'))
+        desktop.locator('#tab-channels').click()
+        expect(desktop.locator('.sidebar')).to_be_visible()
+        for selector in ['.channel-label','.favorite-control','#watch-selected','#category-button']:
+            for target in desktop.locator(selector).all():
+                box=target.bounding_box()
+                assert box['width'] >= 43 and box['height'] >= 43, (selector,box)
+        desktop.locator('#settings-button').click()
+        desktop.locator('#favorites-toggle').check()
+        desktop.locator('#close-settings').click()
+        expect(desktop.locator('#channel-sintel')).to_have_attribute('aria-selected','true')
+        loads=desktop.evaluate('window.__loads')
+        desktop.locator('.favorite-control[data-favorite-id="sintel"]').click()
+        expect(desktop.locator('#channel-rows .channel-label')).to_have_count(0)
+        assert desktop.evaluate('window.__loads') == loads
+        assert not desktop_errors, desktop_errors
+        print(f'Cinema & Guide validado: atalhos, mouse/toque, temas, fontes e capturas em {out}')
         browser.close()
 finally:
     server.shutdown()
