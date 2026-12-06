@@ -11,8 +11,8 @@
 <body>
   <main id="app" class="app">
     <header class="topbar guide-only">
-      <div class="brand"><span class="brand-icon" data-icon="tv"></span><strong>sintonia<span class="brand-dot">.</span></strong><span class="tv-tag">TV</span><span class="brand-caption">Escolha um canal. Fique à vontade.</span></div>
-      <div class="top-right"><span class="connection-dot"></span><span id="clock"></span><button id="theme-button" class="icon-button" aria-label="Ativar modo escuro" aria-pressed="false" data-icon="dark"></button><button id="settings-button" class="icon-button" aria-label="Abrir configurações" title="Configurações" data-icon="settings"></button></div>
+      <div class="brand"><span class="brand-icon" data-icon="tv"></span><strong>sintonia<span class="brand-dot">.</span></strong><span class="tv-tag">TV</span></div>
+      <div class="top-right"><span id="clock"></span><button id="settings-button" class="icon-button" aria-label="Abrir configurações" title="Configurações" data-icon="settings"></button></div>
     </header>
 
     <section class="watch-area" aria-label="Canal sintonizado">
@@ -22,23 +22,33 @@
         <div id="channel-info" class="channel-info" hidden aria-live="polite"><strong id="channel-info-number"></strong><span id="channel-info-name"></span></div>
       </div>
       <aside class="now-panel guide-only">
-        <div class="panel-top"><button id="playback-status" class="live-pill" type="button" aria-label="Voltar ao ponto ao vivo" aria-pressed="true"><i></i><span id="playback-status-label" aria-live="polite">AO VIVO</span></button><div class="panel-channel"><span id="channel-number" class="channel-number">CH 101</span><button id="favorite-button" class="icon-button favorite-button" aria-label="Favoritar canal" aria-pressed="false"></button></div></div>
+        <div class="panel-top"><button id="playback-status" class="live-pill" type="button" aria-label="Voltar ao ponto ao vivo" aria-pressed="true"><i></i><span id="playback-status-label" aria-live="polite">AO VIVO</span></button><div class="panel-channel"><span id="channel-number" class="channel-number"></span><button id="favorite-button" class="icon-button favorite-button" aria-label="Favoritar canal" aria-pressed="false"></button></div></div>
         <div class="now-content"><div id="channel-name" class="eyebrow"></div><h1 id="episode-title"></h1><p id="episode-author" class="author"></p><p id="channel-description" class="description"></p></div>
         <div class="progress-section"><div class="progress-track"><span id="progress-fill"></span></div><div class="progress-caption"><span id="episode-time"></span><span id="remaining"></span></div></div>
         <div class="next-card"><span class="eyebrow muted">A SEGUIR</span><strong id="next-title"></strong><span id="next-time"></span></div>
-        <div class="player-actions"><button id="play-button" class="icon-button" aria-label="Pausar reprodução" title="Pausar reprodução"><span data-icon="pause"></span></button><button id="captions-button" class="icon-button" aria-label="Ativar legendas" aria-pressed="false" title="Ativar legendas · AD/SAP" data-icon="captions"></button><button id="details-button" class="icon-button details-button" aria-label="Sobre este vídeo" title="Sobre este vídeo · Info / I" aria-haspopup="dialog" data-icon="info"></button><button id="fullscreen-button" class="primary icon-button" aria-label="Tela cheia" title="Tela cheia"><span data-icon="fullscreen"></span></button></div>
-        <div class="volume-controls"><button id="mute-button" class="icon-button" aria-label="Silenciar vídeo" aria-pressed="false" title="Silenciar · M" data-icon="volume"></button><input id="volume-slider" type="range" min="0" max="100" step="5" value="100" aria-label="Volume do vídeo"><output id="volume-value" for="volume-slider">100%</output></div>
-        <div class="zap-actions"><button id="previous-channel" aria-label="Canal anterior" title="Canal anterior"><span data-icon="previous"></span><span class="sr-only">Canal anterior</span></button><button id="channel-entry-button" aria-label="Selecionar canal pelo número" title="Selecionar canal pelo número">123</button><button id="next-channel" aria-label="Próximo canal" title="Próximo canal"><span class="sr-only">Próximo canal</span><span data-icon="next"></span></button></div>
+        <div class="player-actions">
+          <div class="control-group"><button id="play-button" class="icon-button" aria-label="Pausar reprodução" title="Pausar reprodução"><span data-icon="pause"></span></button></div>
+          <div class="control-group"><div class="volume-controls"><button id="mute-button" class="icon-button" aria-label="Silenciar vídeo" aria-pressed="false" title="Silenciar · M" data-icon="volume"></button><input id="volume-slider" type="range" min="0" max="100" step="5" value="100" aria-label="Volume do vídeo"><output id="volume-value" class="sr-only" for="volume-slider">100%</output></div></div>
+          <div class="control-group"><button id="captions-button" class="icon-button" aria-label="Ativar legendas" aria-pressed="false" title="Ativar legendas · AD/SAP" data-icon="captions"></button></div>
+          <div class="control-group"><button id="details-button" class="icon-button details-button" aria-label="Sobre este vídeo" title="Sobre este vídeo · Info / I" aria-haspopup="dialog" data-icon="info"></button></div>
+          <div class="control-group"><button id="fullscreen-button" class="icon-button" aria-label="Tela cheia" title="Tela cheia" data-icon="fullscreen"></button></div>
+        </div>
+        <div class="zap-actions"><button id="previous-channel" aria-label="Canal anterior" title="Canal anterior"><span aria-hidden="true">←</span><span>Canal anterior</span></button><button id="channel-entry-button" aria-label="Selecionar canal pelo número" title="Selecionar canal pelo número">123</button><button id="next-channel" aria-label="Próximo canal" title="Próximo canal"><span>Próximo canal</span><span aria-hidden="true">→</span></button></div>
       </aside>
     </section>
 
     <section class="guide guide-only" aria-label="Guia de programação">
-      <div class="guide-toolbar"><div class="guide-title">Guia de canais <span id="channel-count"></span></div><div id="categories" class="categories" aria-label="Categorias"></div><button id="favorites-filter" aria-pressed="false" class="favorites-filter"><span id="favorites-filter-icon"></span><span>Favoritos</span></button><div class="guide-nav"><button id="guide-back" aria-label="Ver programação anterior" data-icon="previous"></button><button id="guide-now">Agora</button><button id="guide-forward" aria-label="Ver próxima programação" data-icon="next"></button></div></div>
-      <div class="epg-head"><span>CANAIS</span><div id="time-ruler" class="time-ruler"></div></div>
+      <div class="guide-toolbar"><h2 class="guide-title">Guia de canais</h2><div id="category-picker" class="category-picker"><button id="category-button" aria-haspopup="listbox" aria-controls="categories" aria-expanded="false"><span id="category-label">Todas as categorias</span><span class="category-chevron" aria-hidden="true"></span></button><div id="categories" class="categories" role="listbox" aria-label="Categorias" hidden></div></div><button id="favorites-filter" aria-pressed="false" class="favorites-filter"><span id="favorites-filter-icon"></span><span>Favoritos</span></button><div class="guide-nav"><button id="guide-back" aria-label="Ver programação anterior" title="Ver programação anterior" data-icon="previous"></button><button id="guide-now">Agora</button><button id="guide-forward" aria-label="Ver próxima programação" title="Ver próxima programação" data-icon="next"></button></div></div>
+      <div class="epg-head"><span aria-hidden="true"></span><div id="time-ruler" class="time-ruler"></div></div>
       <div id="channel-rows" class="channel-rows"></div>
       <div id="empty-channels" class="empty-channels" hidden>Nenhum canal nesta categoria.</div>
     </section>
-    <footer class="footer guide-only"><span><kbd>↑ ↓ ← →</kbd> Navegar <kbd>OK</kbd> Selecionar <kbd>123</kbd> Canal <kbd>Info / I</kbd> Detalhes <kbd>Voltar</kbd> Retornar</span><span id="idle-hint">Só vídeo após 20 s sem interação</span><span class="footer-brand">FEITO PARA ASSISTIR.</span></footer>
+    <footer class="footer guide-only">
+      <span><kbd>OK</kbd> Selecionar</span>
+      <span><kbd>↑ ↓</kbd> Canais</span>
+      <span><kbd>← →</kbd> Guia</span>
+      <span><kbd>Info</kbd> Detalhes</span>
+    </footer>
   </main>
 
   <section id="settings" class="dialog-backdrop" hidden>

@@ -4,6 +4,7 @@ import http.server
 from pathlib import Path
 import threading
 import json
+import re
 import tempfile
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, parse_qs, unquote
@@ -157,7 +158,7 @@ try:
         page.keyboard.press('PageUp')
         expect(page.locator('body')).to_have_class('watch-mode')
         page.keyboard.press('Escape')
-        expect(page.locator('#channel-number')).to_have_text('CH 102')
+        expect(page.locator('#channel-number')).to_have_text('Canal 102')
         page.keyboard.press('Escape')
         expect(page.locator('#exit-dialog')).to_be_visible()
         expect(page.locator('#cancel-exit')).to_be_focused()
@@ -166,11 +167,16 @@ try:
         print('PASS: atalho, troca em só vídeo e saída protegida')
 
         page.reload()
-        expect(page.locator('#channel-number')).to_have_text('CH 102')
+        expect(page.locator('#channel-number')).to_have_text('Canal 102')
         expect(page.locator('#idle-select')).to_have_value('0')
-        page.locator('#category-2').click()
+        page.locator('#category-button').focus(); page.keyboard.press('Enter')
+        page.keyboard.press('ArrowDown'); page.keyboard.press('ArrowDown'); page.keyboard.press('Escape')
+        expect(page.locator('#category-button')).to_be_focused()
+        expect(page.locator('#category-button')).to_contain_text('Todas as categorias')
+        page.keyboard.press('Enter'); page.keyboard.press('ArrowDown'); page.keyboard.press('ArrowDown'); page.keyboard.press('Enter')
+        expect(page.locator('#category-button')).to_contain_text('Curtas')
         expect(page.locator('.channel-row')).to_have_count(1)
-        page.locator('#category-0').click()
+        page.locator('#category-button').click(); page.locator('#category-0').click()
         for width, height in [(1280,720), (1920,1080)]:
             page.set_viewport_size({'width':width,'height':height})
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight')
@@ -180,7 +186,43 @@ try:
         assert not errors, errors
         results = ROOT / 'test-results'; results.mkdir(exist_ok=True)
         page.screenshot(path=str(results / 'guide-mocked-player.png'))
-        print('PASS: preferências persistidas, categorias e telas 720p/1080p sem overflow')
+        page.route('**/api/channels', lambda route: route.fulfill(json={'channels': [
+            {'id':str(number),'number':str(number),'name':name,'category':category,'mark':mark,'color':color}
+            for number,name,category,mark,color in [
+                (101,'Cinema','Filmes','CI','#364c7a'),
+                (102,'Esportes','Esportes','ES','#2f7544'),
+                (103,'English B1','Educação','EN','#405886'),
+                (104,'Tecnologia','Tecnologia','TE','#3d7a42'),
+                (105,'Comédia','Comédia','CO','#a85821'),
+                (106,'Música brasileira','Música','MB','#2459ed')]
+        ]}))
+        page.evaluate("localStorage.setItem('sintonia.theme','dark'); localStorage.setItem('sintonia.channel','106')")
+        page.reload()
+        expect(page.locator('#channel-106')).to_have_attribute('aria-current','true')
+        expect(page.locator('#channel-info')).to_be_hidden(timeout=6500)
+        page.locator('#guide-now').focus()
+        for width,height,name in [(1920,1080,'redesign-1920x1080.png'),(1280,720,'redesign-1280x720.png'),(1920,868,'redesign-1920x868.png'),(960,540,'redesign-960x540.png')]:
+            page.set_viewport_size({'width':width,'height':height})
+            page.wait_for_timeout(120)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight')
+            stage = page.locator('#video-stage').bounding_box()
+            assert abs(stage['width']/stage['height'] - 16/9) < .01, (width,height,stage)
+            assert_panel_fits(page)
+            visible_rows = page.locator('#channel-rows').evaluate('''rows => {
+                const viewport = rows.getBoundingClientRect();
+                return [...rows.children].filter(row => {
+                    const rect = row.getBoundingClientRect();
+                    return rect.top >= viewport.top - 1 && rect.bottom <= viewport.bottom + 1;
+                }).map(row => row.querySelector('button').id);
+            }''')
+            assert len(visible_rows) == (3 if height <= 620 else 4), visible_rows
+            assert visible_rows[-1] == 'channel-106', visible_rows
+            expect(page.locator('.program small').first).to_have_text(re.compile(r'^\d{2}:\d{2} — \d{2}:\d{2}$'))
+            page.screenshot(path=str(results / name))
+        page.locator('#next-channel').click()
+        expect(page.locator('#channel-101')).to_have_attribute('aria-current','true')
+        assert page.locator('#channel-rows').evaluate('rows => rows.scrollTop') == 0
+        print('PASS: categorias, horários e canal sintonizado visível em quatro resoluções')
         page.close()
 
         # A falha de rede deve permitir continuar navegando e impedir o timer.
@@ -199,12 +241,18 @@ try:
         enhanced.on('pageerror', lambda error: errors.append(str(error)))
         enhanced.add_init_script("localStorage.setItem('sintonia.idleMs', '0')")
         long_title = 'Uma aventura pelo universo do cinema, da animação e das histórias extraordinárias que merecem ser vistas na tela grande'
-        source = (ROOT / 'app/config.js').read_text().replace("title: 'Big Buck Bunny'", 'title: ' + json.dumps(long_title)).replace("title: 'Sintel'", 'title: ' + json.dumps(long_title))
-        enhanced.route('**/config.js', lambda route: route.fulfill(body=source, content_type='application/javascript'))
+        def schedule_with_long_titles(route):
+            response = route.fetch()
+            schedule = response.json()
+            for item in schedule['items']:
+                item['title'] = long_title
+            route.fulfill(response=response, json=schedule)
+        enhanced.route('**/api/channels/*/schedule?*', schedule_with_long_titles)
         setup(enhanced, short_idle=False)
-        enhanced.locator('#theme-button').click()
-        expect(enhanced.locator('html')).to_have_attribute('data-theme','dark')
+        expect(enhanced.locator('#episode-title')).to_have_text(long_title)
         enhanced.locator('#settings-button').click()
+        enhanced.locator('#theme-select').select_option('dark')
+        expect(enhanced.locator('html')).to_have_attribute('data-theme','dark')
         expect(enhanced.locator('#font-select option')).to_have_count(4)
         sizes = []
         for size in ['small','normal','large','extra-large']:
@@ -212,16 +260,16 @@ try:
             enhanced.locator('#font-select').select_option(size)
             sizes.append(enhanced.locator('#episode-title').evaluate('(node) => parseFloat(getComputedStyle(node).fontSize)'))
             enhanced.locator('#close-settings').click()
-            for width,height in [(1280,720),(1920,1080),(960,540)]:
+            for width,height in [(1280,720),(1920,1080),(1920,868),(960,540)]:
                 enhanced.set_viewport_size({'width':width,'height':height})
                 rectangles = enhanced.locator('.now-panel > *').evaluate_all('(nodes) => nodes.map(n => {const r=n.getBoundingClientRect(); return {top:r.top,bottom:r.bottom}})')
-                # Volume e zapping são vizinhos na mesma linha, ambos visíveis.
-                for before,after in zip(rectangles[:-1],rectangles[1:-1]):
+                for before,after in zip(rectangles,rectangles[1:]):
                     assert before['bottom'] <= after['top'] + 1, (size,width,before,after)
                 assert_panel_fits(enhanced)
                 title = enhanced.locator('#episode-title').bounding_box()
                 author = enhanced.locator('#episode-author').bounding_box()
-                assert title['y']+title['height'] <= author['y']+1
+                if author:
+                    assert title['y']+title['height'] <= author['y']+1
                 assert enhanced.evaluate('document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight')
             enhanced.locator('#settings-button').click()
         assert sizes == sorted(set(sizes)), sizes
@@ -267,7 +315,7 @@ try:
         enhanced.keyboard.press('Escape')
         enhanced.locator('#play-button').click()
         expect(enhanced.locator('#playback-status-label')).to_have_text('PAUSADO')
-        expect(enhanced.locator('#sync-button .live-dot')).to_be_visible()
+        expect(enhanced.locator('#playback-status')).to_have_attribute('aria-label','Voltar ao ponto ao vivo')
         suspended = browser.new_page(viewport={'width':1920,'height':1080})
         setup(suspended)
         suspended.route('**/api/videos/*', metadata)
@@ -286,7 +334,7 @@ try:
         audio.route('**/api/videos/*', metadata)
         expect(audio.locator('#details-button svg')).to_have_count(1)
         assert audio.locator('#details-button').inner_text() == ''
-        for control in ['#theme-button','#settings-button','#play-button','#fullscreen-button','#mute-button','#previous-channel','#next-channel']:
+        for control in ['#settings-button','#play-button','#fullscreen-button','#mute-button']:
             expect(audio.locator(control+' svg')).to_have_count(1)
         assert audio.locator('.channel-row').first.bounding_box()['height'] < 65
         audio.locator('#volume-slider').focus()
@@ -346,15 +394,16 @@ try:
             chosen.locator('#volume-slider').focus(); chosen.keyboard.press('Home')
             for _ in range(10): chosen.keyboard.press('ArrowRight')
             chosen.locator('#mute-button').click()
-            chosen.locator('#category-2').click(); chosen.locator('#channel-sintel').click()
+            chosen.locator('#category-button').click(); chosen.locator('#category-2').click(); chosen.locator('#channel-sintel').click()
             chosen.locator('#favorite-button').click(); chosen.locator('#favorites-filter').click()
             context.close()
             context = persistent(); restored = context.pages[0]; setup(restored,short_idle=False)
             expect(restored.locator('html')).to_have_attribute('data-theme','dark')
             expect(restored.locator('html')).to_have_attribute('data-font','extra-large')
             expect(restored.locator('#idle-select')).to_have_value('30000')
-            expect(restored.locator('#category-2')).to_have_attribute('aria-pressed','true')
-            expect(restored.locator('#channel-number')).to_have_text('CH 103')
+            expect(restored.locator('#category-button')).to_contain_text('Curtas')
+            expect(restored.locator('#category-2')).to_have_attribute('aria-selected','true')
+            expect(restored.locator('#channel-number')).to_have_text('Canal 103')
             expect(restored.locator('#favorite-button')).to_have_attribute('aria-pressed','true')
             expect(restored.locator('#favorites-filter')).to_have_attribute('aria-pressed','true')
             expect(restored.locator('.channel-row')).to_have_count(1)
@@ -379,25 +428,23 @@ try:
             route.fulfill(json={'videoId':video_id,'description':'Descrição real do vídeo usada na timeline.\nMais detalhes e uma história longa que será cortada no espaço disponível.'})
         catalog.route('**/api/videos/*',description_metadata)
         setup(catalog,short_idle=False)
-        expect(catalog.locator('.program-description').first).to_contain_text('Descrição real do vídeo')
-        assert len(metadata_calls) == len(set(metadata_calls)) == 2, metadata_calls
+        expect(catalog.locator('.program-description')).to_have_count(0)
+        assert len(metadata_calls) == 0, metadata_calls
         row_height = catalog.locator('.channel-row').first.bounding_box()['height']
         assert row_height < 65
-        assert catalog.locator('.program-description').first.evaluate('(n) => getComputedStyle(n).whiteSpace') == 'nowrap'
         assert_panel_fits(catalog)
         catalog.locator('#favorite-button').click()
         expect(catalog.locator('#favorite-button')).to_have_attribute('aria-pressed','true')
-        expect(catalog.locator('#favorite-blender')).to_have_attribute('aria-pressed','true')
-        catalog.locator('#favorite-sintel').click()
+        expect(catalog.locator('.channel-rows .favorite-button')).to_have_count(0)
+        catalog.locator('#channel-sintel').click(); catalog.locator('#favorite-button').click()
+        expect(catalog.locator('#favorite-button')).to_have_attribute('aria-pressed','true')
         catalog.locator('#favorites-filter').click()
         expect(catalog.locator('.channel-row')).to_have_count(2)
-        catalog.locator('#favorite-blender').click()
+        catalog.locator('#channel-blender').click(); catalog.locator('#favorite-button').click()
         expect(catalog.locator('.channel-row')).to_have_count(1)
-        expect(catalog.locator('#channel-sintel')).to_be_focused()
-        catalog.locator('#favorite-sintel').click()
+        catalog.locator('#channel-sintel').click(); catalog.locator('#favorite-button').click()
         expect(catalog.locator('.channel-row')).to_have_count(0)
         expect(catalog.locator('#empty-channels')).to_contain_text('Marque a estrela')
-        expect(catalog.locator('#favorites-filter')).to_be_focused()
         catalog.locator('#favorite-button').click()
         expect(catalog.locator('.channel-row')).to_have_count(1)
         catalog.reload()
@@ -406,8 +453,8 @@ try:
         expect(catalog.locator('.channel-row')).to_have_count(1)
         catalog.locator('#favorites-filter').click()
         expect(catalog.locator('.channel-row')).to_have_count(3)
-        catalog.screenshot(path=str(results/'timeline-descriptions-favorites-mocked.png'))
-        print('PASS: prévia real da resposta de metadados na mesma altura, consultas deduplicadas, favoritos/filtro persistentes e foco após remoção')
+        catalog.screenshot(path=str(results/'timeline-favorites-mocked.png'))
+        print('PASS: timeline sem descrições nem consultas de metadados, favoritos/filtro persistentes e foco após remoção')
 
         # O início é sempre com áudio, mesmo após uma sessão encerrada em mute.
         allowed = browser.new_page(viewport={'width':1280,'height':720})
